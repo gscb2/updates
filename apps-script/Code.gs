@@ -1,0 +1,390 @@
+/**
+ * GSB2 hub updates: the private side of the hub updates page.
+ *
+ * Runs inside the hub's own Google account, so it keeps working whoever is on the hub team.
+ * Every update goes into the private "GSB2 Hub Updates" Google Sheet, and every photo or file
+ * goes into the private "GSB2 Hub Updates files" Drive folder. Both belong to the hub account.
+ * The public web page holds no updates; it asks this script for them after a member signs in
+ * with Google, and this script answers only people whose email is on the Members tab.
+ *
+ * One-time setup (HANDOVER.md has the full steps with every click):
+ *   1. Signed in as the hub account, open script.google.com, create a project, paste this file in as Code.gs.
+ *   2. Project Settings (gear icon) > Script Properties > Add script property:
+ *      GOOGLE_CLIENT_ID = the Client ID of the hub's Google sign-in key (ends in .apps.googleusercontent.com).
+ *   3. Choose the function "setup" and press Run. Google asks the hub account to allow the script to
+ *      manage its sheets and Drive files and to check sign-ins; that approval is the hub owner's to give.
+ *      The log shows the Sheet's link. Add members' emails on its Members tab.
+ *   4. Deploy > New deployment > type "Web app". Execute as: Me. Who has access: Anyone. Deploy.
+ *      Put the Web app URL (ends in /exec) in config.js on the website as apiUrl.
+ *      After any later change to this file: Deploy > Manage deployments > pencil > Version: New version > Deploy.
+ *      That keeps the same address. "New deployment" would make a new address and the page would stop working.
+ *
+ * "Anyone" only lets the page reach this script. Each request carries the member's Google sign-in,
+ * which this script checks with Google, and then checks the email against the Members tab.
+ */
+
+const TIME_ZONE = 'Asia/Kolkata';
+const MAX_FILES = 5;
+const MAX_FILE_BYTES = 10 * 1024 * 1024;
+const TYPES = ['Milestone', 'Event held', 'Partnership', 'Media or recognition', 'Learning or challenge', 'Other'];
+
+const UPDATE_COLS = ['ID', 'Submitted', 'Email', 'Name', 'Project', 'Date', 'Month', 'Type', 'Headline',
+  'What happened', 'People reached', 'Volunteer hours', 'Links', 'Files folder', 'Files', 'Last edited'];
+const C = {}; UPDATE_COLS.forEach((h, i) => { C[h] = i; });
+const MEMBER_COLS = ['Email', 'Name', 'Role', 'Notes'];
+
+/** Creates the Sheet and the files folder. Safe to run again: it reuses what it made. */
+function setup() {
+  const props = PropertiesService.getScriptProperties();
+  let ss;
+  if (props.getProperty('SHEET_ID')) {
+    ss = SpreadsheetApp.openById(props.getProperty('SHEET_ID'));
+  } else {
+    ss = SpreadsheetApp.create('GSB2 Hub Updates');
+    props.setProperty('SHEET_ID', ss.getId());
+  }
+
+  let up = ss.getSheetByName('Updates');
+  if (!up) { up = ss.getSheets()[0]; up.setName('Updates'); }
+  if (up.getLastRow() === 0) {
+    up.getRange(1, 1, 1, UPDATE_COLS.length).setValues([UPDATE_COLS]).setFontWeight('bold');
+    up.setFrozenRows(1);
+    up.getRange('F:G').setNumberFormat('@');           // dates stay as plain yyyy-MM-dd text
+    up.getRange('K:L').setNumberFormat('0.##');
+    up.getRange('O:O').setWrap(false);
+    up.setColumnWidth(C['What happened'] + 1, 380);
+  }
+
+  let mem = ss.getSheetByName('Members');
+  if (!mem) {
+    mem = ss.insertSheet('Members');
+    mem.getRange(1, 1, 1, MEMBER_COLS.length).setValues([MEMBER_COLS]).setFontWeight('bold');
+    mem.setFrozenRows(1);
+    mem.appendRow([Session.getEffectiveUser().getEmail(), 'Hub account', 'Lead',
+      'Role is Member or Lead. Leads can edit or remove any update on the page. Remove a row to take someone off.']);
+    mem.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Member', 'Lead'], true).setAllowInvalid(false).build());
+  }
+
+  let sum = ss.getSheetByName('Summary');
+  if (!sum) {
+    sum = ss.insertSheet('Summary');
+    const q = (by, label) => '=QUERY(Updates!A1:P, "select ' + by + ', count(A), sum(K), sum(L) where A <> \'\' group by ' + by +
+      ' order by ' + by + ' label ' + by + " '" + label + "', count(A) 'Updates', sum(K) 'People reached', sum(L) 'Volunteer hours'\", 1)";
+    sum.getRange('A1').setValue('By project').setFontWeight('bold');
+    sum.getRange('A2').setFormula(q('E', 'Project'));
+    sum.getRange('F1').setValue('By month').setFontWeight('bold');
+    sum.getRange('F2').setFormula(q('G', 'Month'));
+    sum.getRange('K1').setValue('By type').setFontWeight('bold');
+    sum.getRange('K2').setFormula(q('H', 'Type'));
+    sum.getRange('P1').setValue('All time').setFontWeight('bold');
+    sum.getRange('P2:Q5').setValues([
+      ['Updates', '=COUNTA(Updates!A2:A)'],
+      ['People reached', '=SUM(Updates!K2:K)'],
+      ['Volunteer hours', '=SUM(Updates!L2:L)'],
+      ['Projects', '=COUNTUNIQUE(Updates!E2:E)'],
+    ]);
+  }
+
+  let folder;
+  try { folder = props.getProperty('FOLDER_ID') && DriveApp.getFolderById(props.getProperty('FOLDER_ID')); } catch (err) { folder = null; }
+  if (!folder) {
+    folder = DriveApp.createFolder('GSB2 Hub Updates files');
+    props.setProperty('FOLDER_ID', folder.getId());
+  }
+
+  // Check Google sign-in checking works now rather than on the first member.
+  UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true });
+
+  Logger.log('Hub updates Sheet: ' + ss.getUrl());
+  Logger.log('Files folder: ' + folder.getUrl());
+  if (!props.getProperty('GOOGLE_CLIENT_ID')) Logger.log('GOOGLE_CLIENT_ID is not set yet, so nobody can sign in until it is. See step 2 at the top.');
+}
+
+// ---------------------------------------------------------------- web app
+
+function doGet() {
+  return json_({ ok: true, service: 'GSB2 hub updates' });
+}
+
+function doPost(e) {
+  let result;
+  try {
+    const d = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const me = auth_(d.token);
+    if (!me.ok) result = me;
+    else {
+      const run = {
+        me: me_, list: list_, add: add_, edit: edit_, remove: remove_,
+        upload: upload_, file: file_, removeFile: removeFile_,
+      }[d.action];
+      result = run ? run(me, d) : { ok: false, error: 'bad_request' };
+    }
+  } catch (err) {
+    console.error(err && err.stack || err);
+    result = { ok: false, error: 'server' };
+  }
+  return json_(result);
+}
+
+function json_(o) {
+  return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---------------------------------------------------------------- sign-in and members
+
+const normEmail_ = e => {
+  e = String(e || '').trim().toLowerCase();
+  const [local, domain] = e.split('@');
+  if (domain === 'gmail.com' || domain === 'googlemail.com') return local.split('+')[0].replace(/\./g, '') + '@gmail.com';
+  return e;
+};
+
+/** Checks the Google sign-in with Google, then the Members tab. */
+function auth_(token) {
+  token = String(token || '');
+  if (!token || token.length > 4000) return { ok: false, error: 'signin' };
+  const clientId = PropertiesService.getScriptProperties().getProperty('GOOGLE_CLIENT_ID');
+  if (!clientId) return { ok: false, error: 'not_set_up' };
+
+  const cache = CacheService.getScriptCache();
+  const key = 'tok_' + Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, token));
+  let who = cache.get(key) && JSON.parse(cache.get(key));
+  if (!who) {
+    const res = UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=' + encodeURIComponent(token), { muteHttpExceptions: true });
+    if (res.getResponseCode() !== 200) return { ok: false, error: 'signin' };
+    const t = JSON.parse(res.getContentText());
+    const now = Math.floor(Date.now() / 1000);
+    if (t.aud !== clientId || String(t.email_verified) !== 'true' || !t.email ||
+        !/^(https:\/\/)?accounts\.google\.com$/.test(t.iss) || Number(t.exp) <= now) {
+      return { ok: false, error: 'signin' };
+    }
+    who = { email: String(t.email).toLowerCase(), gname: String(t.name || '') };
+    cache.put(key, JSON.stringify(who), Math.max(1, Math.min(600, Number(t.exp) - now)));
+  }
+
+  const m = members_()[normEmail_(who.email)];
+  if (!m) return { ok: false, error: 'not_member', email: who.email };
+  return { ok: true, email: who.email, name: m.name || who.gname, role: m.role };
+}
+
+function members_() {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('members');
+  if (hit) return JSON.parse(hit);
+  const rows = sheet_('Members').getDataRange().getValues().slice(1);
+  const out = {};
+  rows.forEach(r => {
+    const email = normEmail_(r[0]);
+    if (email.includes('@')) out[email] = { name: String(r[1] || '').trim(), role: /lead/i.test(r[2]) ? 'Lead' : 'Member' };
+  });
+  cache.put('members', JSON.stringify(out), 60);   // edits to the Members tab apply within a minute
+  return out;
+}
+
+// ---------------------------------------------------------------- the Sheet
+
+function ss_() { return SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('SHEET_ID')); }
+function sheet_(name) { return ss_().getSheetByName(name); }
+function folder_() { return DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOLDER_ID')); }
+
+function rows_() {
+  const sh = sheet_('Updates');
+  const last = sh.getLastRow();
+  if (last < 2) return { sh, rows: [] };
+  return { sh, rows: sh.getRange(2, 1, last - 1, UPDATE_COLS.length).getValues() };
+}
+
+function find_(id) {
+  const { sh, rows } = rows_();
+  const i = rows.findIndex(r => String(r[C.ID]) === String(id || ''));
+  return i < 0 ? null : { sh, row: rows[i], rowNum: i + 2 };
+}
+
+const files_ = r => { try { return JSON.parse(r[C.Files] || '[]'); } catch (err) { return []; } };
+const canEdit_ = (me, r) => me.role === 'Lead' || normEmail_(r[C.Email]) === normEmail_(me.email);
+const dateText_ = v => v instanceof Date ? Utilities.formatDate(v, TIME_ZONE, 'yyyy-MM-dd') : String(v || '');
+
+function view_(me, r) {
+  return {
+    id: String(r[C.ID]), name: String(r[C.Name]), project: String(r[C.Project]), date: dateText_(r[C.Date]),
+    type: String(r[C.Type]), headline: String(r[C.Headline]), text: String(r[C['What happened']]),
+    reached: r[C['People reached']] === '' ? null : Number(r[C['People reached']]),
+    hours: r[C['Volunteer hours']] === '' ? null : Number(r[C['Volunteer hours']]),
+    links: String(r[C.Links] || '').split('\n').filter(Boolean),
+    files: files_(r).map(f => ({ id: f.id, name: f.n, mime: f.m, size: f.s })),
+    submitted: r[C.Submitted] instanceof Date ? r[C.Submitted].toISOString() : '',
+    edited: r[C['Last edited']] instanceof Date ? r[C['Last edited']].toISOString() : '',
+    mine: normEmail_(r[C.Email]) === normEmail_(me.email),
+    canEdit: canEdit_(me, r),
+  };
+}
+
+/** Checks and tidies the fields a member sent. Returns { fields } or { error }. */
+function fields_(f) {
+  f = f || {};
+  const s = (v, n) => String(v == null ? '' : v).trim().slice(0, n);
+  const num = v => {
+    if (v === '' || v == null) return '';
+    const n = Number(v);
+    return isFinite(n) && n >= 0 && n < 1e7 ? Math.round(n * 100) / 100 : NaN;
+  };
+  const out = {
+    name: s(f.name, 80), project: s(f.project, 100), date: s(f.date, 10), type: s(f.type, 40),
+    headline: s(f.headline, 140), text: s(f.text, 5000), reached: num(f.reached), hours: num(f.hours),
+  };
+  const links = String(f.links || '').split(/\s+/).map(x => x.trim()).filter(Boolean);
+  if (links.length > 20 || links.some(l => l.length > 500 || !/^https?:\/\/[^\s<>"]+$/i.test(l))) return { error: 'links' };
+  out.links = links.join('\n');
+  if (!out.project || !out.headline || !/^\d{4}-\d{2}-\d{2}$/.test(out.date) || TYPES.indexOf(out.type) < 0) return { error: 'fields' };
+  if (Number.isNaN(out.reached) || Number.isNaN(out.hours)) return { error: 'numbers' };
+  return { fields: out };
+}
+
+// ---------------------------------------------------------------- actions
+
+function me_(me) {
+  const { rows } = rows_();
+  const projects = Array.from(new Set(rows.map(r => String(r[C.Project]).trim()).filter(Boolean))).sort();
+  return { ok: true, email: me.email, name: me.name, role: me.role, projects, types: TYPES,
+    maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES };
+}
+
+function list_(me) {
+  const { rows } = rows_();
+  const updates = rows.filter(r => r[C.ID]).map(r => view_(me, r))
+    .sort((a, b) => (b.date + b.submitted).localeCompare(a.date + a.submitted));
+  return { ok: true, updates };
+}
+
+function add_(me, d) {
+  const v = fields_(d.fields);
+  if (v.error) return { ok: false, error: v.error };
+  const f = v.fields;
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const id = Utilities.getUuid().slice(0, 8);
+    const row = new Array(UPDATE_COLS.length).fill('');
+    row[C.ID] = id; row[C.Submitted] = new Date(); row[C.Email] = me.email; row[C.Name] = f.name || me.name;
+    row[C.Project] = f.project; row[C.Date] = f.date; row[C.Month] = f.date.slice(0, 7); row[C.Type] = f.type;
+    row[C.Headline] = f.headline; row[C['What happened']] = f.text; row[C['People reached']] = f.reached;
+    row[C['Volunteer hours']] = f.hours; row[C.Links] = f.links; row[C.Files] = '[]';
+    sheet_('Updates').appendRow(row);
+    return { ok: true, id };
+  } finally { lock.releaseLock(); }
+}
+
+function edit_(me, d) {
+  const v = fields_(d.fields);
+  if (v.error) return { ok: false, error: v.error };
+  const f = v.fields;
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const hit = find_(d.id);
+    if (!hit) return { ok: false, error: 'gone' };
+    if (!canEdit_(me, hit.row)) return { ok: false, error: 'not_yours' };
+    const r = hit.row;
+    r[C.Name] = f.name || r[C.Name]; r[C.Project] = f.project; r[C.Date] = f.date; r[C.Month] = f.date.slice(0, 7);
+    r[C.Type] = f.type; r[C.Headline] = f.headline; r[C['What happened']] = f.text;
+    r[C['People reached']] = f.reached; r[C['Volunteer hours']] = f.hours; r[C.Links] = f.links;
+    r[C['Last edited']] = new Date();
+    hit.sh.getRange(hit.rowNum, 1, 1, UPDATE_COLS.length).setValues([r]);
+    return { ok: true, id: String(r[C.ID]) };
+  } finally { lock.releaseLock(); }
+}
+
+/** Removes an update. Its files go to the hub account's Drive trash, where they can be restored for 30 days. */
+function remove_(me, d) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const hit = find_(d.id);
+    if (!hit) return { ok: false, error: 'gone' };
+    if (!canEdit_(me, hit.row)) return { ok: false, error: 'not_yours' };
+    const link = String(hit.row[C['Files folder']] || '');
+    const m = link.match(/folders\/([\w-]+)/);
+    if (m) { try { DriveApp.getFolderById(m[1]).setTrashed(true); } catch (err) { /* already gone */ } }
+    hit.sh.deleteRow(hit.rowNum);
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
+/** Saves one photo or file for an update. The page sends files one at a time, right after the update itself. */
+function upload_(me, d) {
+  const name = String(d.name || 'file').replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 120) || 'file';
+  const mime = /^[\w.+-]+\/[\w.+-]+$/.test(String(d.mime || '')) ? String(d.mime) : 'application/octet-stream';
+  let bytes;
+  try { bytes = Utilities.base64Decode(String(d.data || '')); } catch (err) { return { ok: false, error: 'bad_file' }; }
+  if (!bytes.length) return { ok: false, error: 'bad_file' };
+  if (bytes.length > MAX_FILE_BYTES) return { ok: false, error: 'too_big' };
+
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  try {
+    const hit = find_(d.id);
+    if (!hit) return { ok: false, error: 'gone' };
+    if (!canEdit_(me, hit.row)) return { ok: false, error: 'not_yours' };
+    const r = hit.row;
+    const list = files_(r);
+    if (list.length >= MAX_FILES) return { ok: false, error: 'too_many' };
+
+    let folder;
+    const m = String(r[C['Files folder']] || '').match(/folders\/([\w-]+)/);
+    if (m) { try { folder = DriveApp.getFolderById(m[1]); } catch (err) { folder = null; } }
+    if (!folder) {
+      const label = (dateText_(r[C.Date]) + ' ' + r[C.Project] + ' ' + r[C.Headline]).replace(/[\\/]/g, '-').slice(0, 100);
+      folder = folder_().createFolder(label + ' (' + r[C.ID] + ')');
+      hit.sh.getRange(hit.rowNum, C['Files folder'] + 1).setValue(folder.getUrl());
+    }
+    const file = folder.createFile(Utilities.newBlob(bytes, mime, name));
+    list.push({ id: file.getId(), n: name, m: mime, s: bytes.length });
+    hit.sh.getRange(hit.rowNum, C.Files + 1).setValue(JSON.stringify(list));
+    return { ok: true, file: { id: file.getId(), name, mime, size: bytes.length } };
+  } finally { lock.releaseLock(); }
+}
+
+function removeFile_(me, d) {
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const hit = find_(d.id);
+    if (!hit) return { ok: false, error: 'gone' };
+    if (!canEdit_(me, hit.row)) return { ok: false, error: 'not_yours' };
+    const list = files_(hit.row);
+    const keep = list.filter(f => f.id !== d.fileId);
+    if (keep.length === list.length) return { ok: false, error: 'gone' };
+    try { DriveApp.getFileById(d.fileId).setTrashed(true); } catch (err) { /* already gone */ }
+    hit.sh.getRange(hit.rowNum, C.Files + 1).setValue(JSON.stringify(keep));
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
+/** Sends one file to a signed-in member, only if it belongs to an update. Drive itself stays private. */
+function file_(me, d) {
+  const fileId = String(d.fileId || '');
+  const { rows } = rows_();
+  const meta = rows.map(files_).reduce((a, b) => a.concat(b), []).filter(f => f.id === fileId)[0];
+  if (!meta) return { ok: false, error: 'gone' };
+  let blob;
+  try { blob = DriveApp.getFileById(fileId).getBlob(); } catch (err) { return { ok: false, error: 'gone' }; }
+  return { ok: true, name: meta.n, mime: meta.m, data: Utilities.base64Encode(blob.getBytes()) };
+}
+
+/**
+ * Optional check after setup: choose "selfTest" and press Run. It adds a test update with a small file,
+ * reads it back, edits it, then removes it again, and logs each step. It doesn't need a sign-in.
+ */
+function selfTest() {
+  const me = { ok: true, email: Session.getEffectiveUser().getEmail(), name: 'Self test', role: 'Lead' };
+  const log = (step, r) => { Logger.log(step + ': ' + JSON.stringify(r).slice(0, 300)); if (!r.ok) throw new Error(step + ' failed'); return r; };
+  const today = Utilities.formatDate(new Date(), TIME_ZONE, 'yyyy-MM-dd');
+  const fields = { headline: 'TEST update, removed automatically', project: 'Self test', date: today, type: 'Other',
+    text: 'Checking the hub updates script.', reached: '3', hours: '1.5', links: 'https://example.com' };
+  const added = log('add', add_(me, { fields }));
+  const up = log('upload', upload_(me, { id: added.id, name: 'test.txt', mime: 'text/plain', data: Utilities.base64Encode('hello') }));
+  const listed = log('list', list_(me));
+  if (!listed.updates.some(u => u.id === added.id && u.files.length === 1)) throw new Error('list did not show the test update');
+  log('file', file_(me, { fileId: up.file.id }));
+  log('edit', edit_(me, { id: added.id, fields: Object.assign({}, fields, { reached: '4' }) }));
+  log('removeFile', removeFile_(me, { id: added.id, fileId: up.file.id }));
+  log('remove', remove_(me, { id: added.id }));
+  log('me', me_(me));
+  Logger.log('All good. The test update and its folder are gone (the folder is in the hub Drive trash).');
+}
