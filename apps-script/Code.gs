@@ -40,6 +40,9 @@ const MEMBER_COLS = ['Email', 'Name', 'Hub role', 'Access', 'Status', 'Notes'];
 const LIKE_COLS = ['Update ID', 'Email', 'Name', 'Liked at'];
 const COMMENT_COLS = ['Comment ID', 'Update ID', 'Email', 'Name', 'Comment', 'Posted at'];
 const MAX_COMMENT = 1000;
+// Hub announcements from leads show on the feed but live in their own tab, so the Summary tab never counts them.
+const ANN_COLS = ['ID', 'Posted', 'Email', 'Name', 'Text', 'Last edited'];
+const MAX_ANN = 5000;
 const MEMBER_SOURCE_NAME = 'Member Info GSB2 Shapers';   // filled in once from this sheet, if found
 
 /** Creates the Sheet and the files folder. Safe to run again: it reuses what it made. */
@@ -190,7 +193,7 @@ function doPost(e) {
       const run = {
         start: start_, me: me_, list: list_, add: add_, edit: edit_, remove: remove_,
         upload: upload_, file: file_, removeFile: removeFile_,
-        like: like_, comment: comment_, delComment: delComment_,
+        like: like_, comment: comment_, delComment: delComment_, announce: announce_,
       }[d.action];
       result = run ? run(me, d) : { ok: false, error: 'bad_request' };
     }
@@ -286,6 +289,28 @@ function find_(id, book) {
   return i < 0 ? null : { sh, row: rows[i], rowNum: i + 2 };
 }
 
+/** A hub announcement by its ID, or null. */
+function findAnn_(id, book) {
+  const sh = (book || ss_()).getSheetByName('Announcements');
+  if (!sh) return null;
+  const rows = tabRows_(sh, ANN_COLS.length);
+  const i = rows.findIndex(r => String(r[0]) === String(id || ''));
+  return i < 0 ? null : { sh, row: rows[i], rowNum: i + 2 };
+}
+const isPost_ = (id, book) => !!(find_(id, book) || findAnn_(id, book));
+const canEditAnn_ = (me, r) => me.role === 'Lead' || normEmail_(r[2]) === normEmail_(me.email);
+
+function annView_(me, r) {
+  const posted = r[1] instanceof Date ? r[1] : new Date();
+  return {
+    id: String(r[0]), kind: 'announcement', name: String(r[3]), project: '', type: 'Announcement',
+    date: Utilities.formatDate(posted, TIME_ZONE, 'yyyy-MM-dd'), headline: '', text: String(r[4]),
+    reached: null, hours: null, links: [], files: [], submitted: iso_(r[1]),
+    edited: r[5] instanceof Date ? r[5].toISOString() : '',
+    mine: normEmail_(r[2]) === normEmail_(me.email), canEdit: canEditAnn_(me, r),
+  };
+}
+
 const files_ = r => { try { return JSON.parse(r[C.Files] || '[]'); } catch (err) { return []; } };
 const canEdit_ = (me, r) => me.role === 'Lead' || normEmail_(r[C.Email]) === normEmail_(me.email);
 const dateText_ = v => v instanceof Date ? Utilities.formatDate(v, TIME_ZONE, 'yyyy-MM-dd') : String(v || '');
@@ -333,7 +358,10 @@ function allUpdates_(me, book) {
   const { rows } = rows_(book);
   const soc = social_(me, book);
   const empty = { likes: [], liked: false, comments: [] };
-  const updates = rows.filter(r => r[C.ID]).map(r => Object.assign(view_(me, r), soc[String(r[C.ID])] || empty))
+  const ann = book.getSheetByName('Announcements');
+  const anns = ann ? tabRows_(ann, ANN_COLS.length).filter(r => r[0]).map(r => annView_(me, r)) : [];
+  const updates = rows.filter(r => r[C.ID]).map(r => view_(me, r)).concat(anns)
+    .map(u => Object.assign(u, soc[u.id] || empty))
     .sort((a, b) => (b.date + b.submitted).localeCompare(a.date + a.submitted));
   return { rows, updates };
 }
@@ -406,7 +434,7 @@ function like_(me, d) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const book = ss_();
-    if (!find_(id, book)) return { ok: false, error: 'gone' };
+    if (!isPost_(id, book)) return { ok: false, error: 'gone' };
     const sh = tab_(book, 'Likes', LIKE_COLS);
     const rows = tabRows_(sh, LIKE_COLS.length);
     const i = rows.findIndex(r => String(r[0]) === id && normEmail_(r[1]) === normEmail_(me.email));
@@ -423,7 +451,7 @@ function comment_(me, d) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const book = ss_();
-    if (!find_(id, book)) return { ok: false, error: 'gone' };
+    if (!isPost_(id, book)) return { ok: false, error: 'gone' };
     // A leading = + - or @ would make the Sheet treat the comment as a formula, so it gets a quote mark.
     const safe = /^[=+\-@]/.test(text) ? "'" + text : text;
     tab_(book, 'Comments', COMMENT_COLS).appendRow([Utilities.getUuid().slice(0, 8), id, me.email, me.name, safe, new Date()]);
@@ -494,10 +522,40 @@ function edit_(me, d) {
   } finally { lock.releaseLock(); }
 }
 
+/** Posts a hub announcement, or edits one when d.id is given. Only hub leads can post one. */
+function announce_(me, d) {
+  const text = String(d.text || '').trim().slice(0, MAX_ANN);
+  const name = String(d.name || '').trim().slice(0, 80) || me.name;
+  if (!text) return { ok: false, error: 'empty_announcement' };
+  const safe = /^[=+\-@]/.test(text) ? "'" + text : text;
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const book = ss_();
+    if (d.id) {
+      const hit = findAnn_(d.id, book);
+      if (!hit) return { ok: false, error: 'gone' };
+      if (!canEditAnn_(me, hit.row)) return { ok: false, error: 'not_yours' };
+      hit.sh.getRange(hit.rowNum, 4, 1, 3).setValues([[name, safe, new Date()]]);
+      return { ok: true, id: String(hit.row[0]) };
+    }
+    if (me.role !== 'Lead') return { ok: false, error: 'leads_only' };
+    const id = Utilities.getUuid().slice(0, 8);
+    tab_(book, 'Announcements', ANN_COLS).appendRow([id, new Date(), me.email, name, safe, '']);
+    return { ok: true, id };
+  } finally { lock.releaseLock(); }
+}
+
 /** Removes an update. Its files go to the hub account's Drive trash, where they can be restored for 30 days. */
 function remove_(me, d) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
+    const ann = !find_(d.id) && findAnn_(d.id);
+    if (ann) {
+      if (!canEditAnn_(me, ann.row)) return { ok: false, error: 'not_yours' };
+      ann.sh.deleteRow(ann.rowNum);
+      dropSocial_(ann.sh.getParent(), String(ann.row[0]));
+      return { ok: true };
+    }
     const hit = find_(d.id);
     if (!hit) return { ok: false, error: 'gone' };
     if (!canEdit_(me, hit.row)) return { ok: false, error: 'not_yours' };
@@ -596,6 +654,12 @@ function selfTest() {
   log('removeFile', removeFile_(me, { id: added.id, fileId: up.file.id }));
   log('remove', remove_(me, { id: added.id }));
   if (socialOf_(me, ss_(), added.id).comments.length) throw new Error('remove left a comment behind');
+  const ann = log('announce', announce_(me, { text: 'TEST announcement, removed automatically', name: 'Self test' }));
+  if (!list_(me).updates.some(u => u.id === ann.id && u.kind === 'announcement')) throw new Error('list did not show the test announcement');
+  log('edit announcement', announce_(me, { id: ann.id, text: 'TEST announcement, edited' }));
+  log('like announcement', like_(me, { id: ann.id }));
+  log('remove announcement', remove_(me, { id: ann.id }));
+  if (socialOf_(me, ss_(), ann.id).likes.length) throw new Error('removing the announcement left a like behind');
   log('me', me_(me));
   Logger.log('All good. The test update and its folder are gone (the folder is in the hub Drive trash).');
 }
