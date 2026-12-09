@@ -1,7 +1,10 @@
 # GSB2 hub updates: how it works and how to hand it over
 
-One page where Global Shapers Bengaluru II members log what their projects and the hub got done,
-with photos and files, so the yearly impact report can be pulled from one record.
+Two private pages where Global Shapers Bengaluru II members log what their projects and the hub got done,
+with photos and files, so the yearly impact report can be pulled from one record:
+
+- **The feed**, https://gscb2.github.io/ : every update, newest first, with photos, likes and comments.
+- **The updates page**, https://gscb2.github.io/updates/ : where updates are added and edited, and listed by month for the report.
 
 Everything belongs to the hub's own Google account (`globalshapersblr2@gmail.com`) and the hub's
 GitHub account (`gscb2`), not to any one person. Whoever runs the hub next takes over those two
@@ -16,13 +19,14 @@ accounts and gets the whole thing.
 | **GSB2 Hub Updates files** Drive folder: photos and files, one folder per update | Google Drive | Hub Google account |
 | **GSB2 hub updates** script (`apps-script/Code.gs`): checks sign-ins and reads and writes the Sheet and folder | script.google.com | Hub Google account |
 | **GSB2 Hub Updates** Google sign-in key (Client ID) | Google Cloud console | Hub Google account |
-| **The page** (`index.html`, `config.js`) | GitHub Pages, repository `gscb2/updates` | Hub GitHub account |
+| **The updates page** (`index.html`, `app.js`, `app.css`, `config.js`) | GitHub Pages, repository `gscb2/updates` | Hub GitHub account |
+| **The feed page** (one `index.html` that loads `app.js`, `app.css` and `config.js` from /updates/) | GitHub Pages, repository `gscb2/gscb2.github.io` | Hub GitHub account |
 
 How it works:
 
-1. A member opens the page and presses Sign in with Google.
+1. A member opens the feed or the updates page and presses Sign in with Google. Both pages are on the same address (gscb2.github.io), so one sign-in key covers both, and signing in on one carries over to the other in the same browser tab.
 2. The page sends their sign-in to the script. The script checks it with Google and then looks for the email on the **GSB2 Hub Members** sheet, with Status Active. Anyone not on it sees a "not on the member list" message and nothing else.
-3. Members add, edit and remove their own updates. Leads can edit or remove anyone's. Photos are made smaller in the browser before they upload. Each update takes up to 5 files of up to 10 MB each.
+3. Members add, edit and remove their own updates. Leads can edit or remove anyone's. Everyone signed in sees all updates on the feed (newest posts first, photos shown) or By month on the updates page, can like an update once, and can comment. A comment can be deleted by the person who wrote it or by a lead. Each update has a Copy link button; the link opens that update on the feed, and only for members who sign in. The feed's Add and Edit buttons open the form on the updates page and come back to the feed after saving. Both pages run the same code (`app.js`); the feed page sets `HUB_MODE = "feed"`, so a change to the code in gscb2/updates changes both pages. Photos are made smaller in the browser before they upload. Each update takes up to 5 files of up to 10 MB each.
 4. The page holds no updates itself. The repository is public, but it only has the page's code. Updates, photos and files stay in the hub's private Sheet and Drive folder.
 
 ## The Sheet
@@ -33,6 +37,7 @@ The member list is a separate Sheet, **GSB2 Hub Members**, so other hub tools ca
 - **Members tab:** Email, Name, Hub role, Access (Member or Lead), Status (Active, Alumni or Paused), Notes. Add a row to let someone in. Set Status to Alumni when someone leaves, rather than deleting the row. A person you add can sign in straight away; removing someone or setting them to Alumni takes effect within 10 minutes.
 - **Read me tab:** what each column means, for anyone building another hub tool on it.
 - The script finds it through the script property MEMBERS_SHEET_ID. Keep it private to the hub account; tools read it from inside the account.
+- **Likes** and **Comments:** made automatically the first time someone likes or comments. One row per like or comment, with the update's ID. Removing an update removes its likes and comments too.
 - **Summary:** totals by project, by month and by type (updates, people reached, volunteer hours), and all-time totals. Use it for the impact report. To report on one hub year, filter the Updates tab by Date, or copy the Summary formulas and add a date condition.
 
 Never share the Sheet or the files folder with "Anyone with the link". Share them only with named leads if they want to open them directly.
