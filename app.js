@@ -43,6 +43,9 @@ FOCUS = MODE === "feed" ? linkId() : null;
 const ASK = MODE === "updates" ? ((location.hash.match(/^#(add|edit=[\w-]{1,20})$/) || [])[1] || null) : null;
 if (ASK) history.replaceState(null, "", location.pathname);
 const sel = { p: new Set(), t: new Set() };
+// The feed shows this many posts at first and adds as many again with each press of Show more.
+const PAGE = Number(sessionStorage.getItem("hubPage")) || 20;   // hubPage in session storage sets a smaller page, for testing
+let shown = PAGE;
 
 async function api(action, data = {}) {
   let res;
@@ -158,7 +161,7 @@ function render() {
   $("vfeed").setAttribute("aria-pressed", MODE === "feed"); $("vmonth").setAttribute("aria-pressed", MODE === "updates");
   const focused = FOCUS && ALL.find(u => u.id === FOCUS);
   $("focusbar").innerHTML = FOCUS ? `<div class="focusbar"><span>${focused ? "Showing one shared update." : "That shared update isn't here any more."}</span><button class="linkbtn" id="showall">Show all updates</button></div>` : "";
-  if (FOCUS) $("showall").onclick = () => { FOCUS = null; history.replaceState(null, "", location.pathname); render(); };
+  if (FOCUS) $("showall").onclick = () => { FOCUS = null; shown = PAGE; history.replaceState(null, "", location.pathname); render(); };
   const list = FOCUS ? (focused ? [focused] : []) : ALL.filter(u => (MODE === "feed" || !isAnn(u)) && matches(u));
   const ups = list.filter(u => !isAnn(u));
   const sum = k => ups.reduce((a, u) => a + (Number(u[k]) || 0), 0);
@@ -167,7 +170,16 @@ function render() {
   if (!list.length) { $("list").innerHTML = FOCUS ? "" : `<p class="empty">${ALL.some(u => !isAnn(u)) ? "No updates match. Try clearing the filters." : "No updates yet. Be the first: press + Add an update."}</p>`; return; }
   if (MODE === "feed") {
     const feed = list.slice().sort((a, b) => (b.submitted || b.date).localeCompare(a.submitted || a.date));
-    $("list").innerHTML = feed.map(post).join("");
+    const n = FOCUS ? feed.length : Math.min(shown, feed.length);
+    $("list").innerHTML = feed.slice(0, n).map(post).join("") + moreBtn(feed.length - n);
+    if ($("more")) $("more").onclick = () => {
+      const from = shown; shown += PAGE;
+      const add = feed.slice(from, shown), box = document.createElement("div");
+      box.innerHTML = add.map(post).join("");
+      const btn = $("more"), added = [...box.children];
+      added.forEach(el => { btn.before(el); watchPics(el); });
+      if (feed.length > shown) btn.textContent = moreText(feed.length - shown); else btn.remove();
+    };
     watchPics();
     if (FOCUS) $("p-" + FOCUS)?.scrollIntoView({ block: "start" });
     return;
@@ -181,6 +193,9 @@ function render() {
   $("list").innerHTML = html;
   if (openId) loadThumbs(openId);
 }
+
+const moreText = left => `Show more (${left} older post${left === 1 ? "" : "s"})`;
+const moreBtn = left => left > 0 ? `<button class="more" id="more">${moreText(left)}</button>` : "";
 
 function card(u) {
   const open = u.id === openId;
@@ -392,9 +407,9 @@ window.addEventListener("hashchange", () => { FOCUS = linkId(); if (ME) render()
 $("fbtn").onclick = () => { const p = $("fpanel"); p.hidden = !p.hidden; $("fbtn").setAttribute("aria-expanded", !p.hidden); };
 $("fpanel").addEventListener("click", e => {
   const c = e.target.closest(".fchip"); if (!c) return;
-  const s = sel[c.dataset.set]; s.has(c.dataset.v) ? s.delete(c.dataset.v) : s.add(c.dataset.v); render();
+  const s = sel[c.dataset.set]; s.has(c.dataset.v) ? s.delete(c.dataset.v) : s.add(c.dataset.v); shown = PAGE; render();
 });
-$("q").addEventListener("input", render);
+$("q").addEventListener("input", () => { shown = PAGE; render(); });
 
 // ---------- add and edit
 let picked = [];   // { file, name, type, size } after shrinking

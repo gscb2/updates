@@ -125,3 +125,4 @@ form.mf textarea.links{min-height:62px}
 .t-ann{color:#1f4f9e;background:#e6efff;border-color:#8fb3ee}
 form.mf textarea.tall{min-height:260px}
 form.mf .hint{margin:0 0 12px;color:#555;font-size:14px}
+.more{display:block;width:100%;margin:18px 0;font:inherit;font-size:15px;font-weight:700;color:var(--link);background:#fff;border:1px solid var(--link);border-radius:4px;padding:10px;cursor:pointer;min-height:44px}

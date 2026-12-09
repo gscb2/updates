@@ -3,7 +3,7 @@
 Two private pages where Global Shapers Bengaluru II members log what their projects and the hub got done,
 with photos and files, so the yearly impact report can be pulled from one record:
 
-- **The feed**, https://gscb2.github.io/ : every update, newest first, with photos, likes and comments.
+- **The feed**, https://gscb2.github.io/ : every update, newest first, with photos, likes and comments. It shows 20 posts at a time with a Show more button (the number is `PAGE` in `app.js`), and photos load only as they scroll into view.
 - **The updates page**, https://gscb2.github.io/updates/ : where updates are added and edited, and listed by month for the report.
 
 Everything belongs to the hub's own Google account (`globalshapersblr2@gmail.com`) and the hub's
