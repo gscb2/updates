@@ -38,6 +38,7 @@ The member list is a separate Sheet, **GSB2 Hub Members**, so other hub tools ca
 - **Read me tab:** what each column means, for anyone building another hub tool on it.
 - The script finds it through the script property MEMBERS_SHEET_ID. Keep it private to the hub account; tools read it from inside the account.
 - **Likes** and **Comments:** made automatically the first time someone likes or comments. One row per like or comment, with the update's ID. Removing an update removes its likes and comments too.
+- **Announcements:** hub announcements that leads post from the feed with + Announcement. They show on the feed only, can be liked and commented on, and sit in their own tab so the Summary tab never counts them. A lead, or whoever posted one, can edit or remove it from the feed.
 - **Summary:** totals by project, by month and by type (updates, people reached, volunteer hours), and all-time totals. Use it for the impact report. To report on one hub year, filter the Updates tab by Date, or copy the Summary formulas and add a date condition.
 
 Never share the Sheet or the files folder with "Anyone with the link". Share them only with named leads if they want to open them directly.

@@ -27,7 +27,11 @@ const ERR = {
   server: "Something went wrong on the hub's side. Please try again in a minute.",
   network: "Couldn't reach the hub. Check your connection and try again.",
   empty_comment: "Write something before you post.",
+  empty_announcement: "Write the announcement before you post it.",
+  leads_only: "Only hub leads can post announcements.",
 };
+// Hub announcements show on the feed only. They have no project or numbers, so they never count in the totals.
+const isAnn = u => u.kind === "announcement";
 
 let token = sessionStorage.getItem("hubToken") || "";
 let ME = null, ALL = [], openId = null, VIEW = MODE === "feed" ? "feed" : "month", FOCUS = null;
@@ -98,6 +102,10 @@ async function start() {
   }
   ME = r;
   $("whoami").textContent = r.name || r.email;
+  if (MODE === "feed" && r.role === "Lead" && !$("annbtn")) {
+    const b = document.createElement("button"); b.className = "btn"; b.id = "annbtn"; b.textContent = "+ Announcement";
+    b.onclick = () => openAnn(null); $("addbtn").after(b);
+  }
   ALL = r.updates || []; render();
   if (ASK === "add") openForm(null);
   else if (ASK && ASK.startsWith("edit=")) { const u = ALL.find(x => x.id === ASK.slice(5)); if (u && u.canEdit) openForm(u); }
@@ -135,10 +143,11 @@ const matches = u => {
 };
 
 function renderFilters() {
-  const count = (k, v) => ALL.filter(u => u[k] === v).length;
+  const ups = ALL.filter(u => !isAnn(u));
+  const count = (k, v) => ups.filter(u => u[k] === v).length;
   const chip = (set, v, k) => `<button class="fchip" data-set="${set}" data-v="${esc(v)}" aria-pressed="${sel[set].has(v)}">${esc(v)}<small>${count(k, v)}</small></button>`;
-  const projects = [...new Set(ALL.map(u => u.project))].sort();
-  const types = [...new Set(ALL.map(u => u.type))].sort();
+  const projects = [...new Set(ups.map(u => u.project))].sort();
+  const types = [...new Set(ups.map(u => u.type))].sort();
   $("fpanel").innerHTML = `<h4>Project</h4><div class="chips">${projects.map(p => chip("p", p, "project")).join("") || "None yet"}</div>
     <h4>Type</h4><div class="chips">${types.map(t => chip("t", t, "type")).join("") || "None yet"}</div>`;
   const n = sel.p.size + sel.t.size; $("fcount").textContent = n ? `(${n})` : "";
@@ -150,11 +159,12 @@ function render() {
   const focused = FOCUS && ALL.find(u => u.id === FOCUS);
   $("focusbar").innerHTML = FOCUS ? `<div class="focusbar"><span>${focused ? "Showing one shared update." : "That shared update isn't here any more."}</span><button class="linkbtn" id="showall">Show all updates</button></div>` : "";
   if (FOCUS) $("showall").onclick = () => { FOCUS = null; history.replaceState(null, "", location.pathname); render(); };
-  const list = FOCUS ? (focused ? [focused] : []) : ALL.filter(matches);
-  const sum = k => list.reduce((a, u) => a + (Number(u[k]) || 0), 0);
-  $("stats").innerHTML = [[list.length, list.length === 1 ? "Update" : "Updates"], [new Set(list.map(u => u.project)).size, "Projects"],
+  const list = FOCUS ? (focused ? [focused] : []) : ALL.filter(u => (MODE === "feed" || !isAnn(u)) && matches(u));
+  const ups = list.filter(u => !isAnn(u));
+  const sum = k => ups.reduce((a, u) => a + (Number(u[k]) || 0), 0);
+  $("stats").innerHTML = [[ups.length, ups.length === 1 ? "Update" : "Updates"], [new Set(ups.map(u => u.project)).size, "Projects"],
     [nfmt(sum("reached")), "People reached"], [nfmt(sum("hours")), "Volunteer hours"]].map(([b, s]) => `<div><b>${esc(b)}</b><span>${s}</span></div>`).join("");
-  if (!list.length) { $("list").innerHTML = FOCUS ? "" : `<p class="empty">${ALL.length ? "No updates match. Try clearing the filters." : "No updates yet. Be the first: press + Add an update."}</p>`; return; }
+  if (!list.length) { $("list").innerHTML = FOCUS ? "" : `<p class="empty">${ALL.some(u => !isAnn(u)) ? "No updates match. Try clearing the filters." : "No updates yet. Be the first: press + Add an update."}</p>`; return; }
   if (MODE === "feed") {
     const feed = list.slice().sort((a, b) => (b.submitted || b.date).localeCompare(a.submitted || a.date));
     $("list").innerHTML = feed.map(post).join("");
@@ -226,7 +236,16 @@ function social(u) {
     <form class="cform" data-cform="${esc(u.id)}"><textarea name="c" maxlength="1000" placeholder="Write a comment" aria-label="Write a comment"></textarea><button>Post</button></form>`;
 }
 
+function annPost(u) {
+  return `<article class="post ann${u.id === FOCUS ? " focus" : ""}" id="p-${esc(u.id)}">
+    <div class="phead"><span><b>${esc(u.name)}</b> · ${esc(when(u.submitted))}${u.edited ? " · edited" : ""}</span><span class="tag t-ann">Hub announcement</span></div>
+    <p class="txt">${esc(u.text)}</p>
+    ${social(u)}
+  </article>`;
+}
+
 function post(u) {
+  if (isAnn(u)) return annPost(u);
   const imgs = u.files.filter(f => /^image\//.test(f.mime)), other = u.files.filter(f => !/^image\//.test(f.mime));
   const tags = [`<span class="tag t-proj">${esc(u.project)}</span>`, `<span class="tag t-type">${esc(u.type)}</span>`];
   if (u.reached) tags.push(`<span class="tag t-num">${nfmt(u.reached)} reached</span>`);
@@ -321,12 +340,14 @@ $("list").addEventListener("click", async e => {
   }
   if (t.dataset.toggle) { openId = openId === t.dataset.toggle ? null : t.dataset.toggle; render(); return; }
   if (t.dataset.edit) {
+    const eu = ALL.find(u => u.id === t.dataset.edit);
+    if (eu && isAnn(eu)) { openAnn(eu); return; }
     if (MODE === "feed") { location.href = UPDATES_URL + "#edit=" + t.dataset.edit; return; }
     openForm(ALL.find(u => u.id === t.dataset.edit)); return;
   }
   if (t.dataset.del) {
     const u = ALL.find(x => x.id === t.dataset.del);
-    if (!u || !confirm(`Remove "${u.headline}"${u.files.length ? " and its files" : ""}? This can't be undone from the page.`)) return;
+    if (!u || !confirm(`Remove ${isAnn(u) ? "this announcement" : `"${u.headline}"`}${u.files.length ? " and its files" : ""}? This can't be undone from the page.`)) return;
     const r = await api("remove", { id: u.id });
     if (!r.ok) { alert(ERR[r.error] || ERR.server); return; }
     ALL = ALL.filter(x => x.id !== u.id); openId = null; if (FOCUS === u.id) FOCUS = null; render(); return;
@@ -490,6 +511,36 @@ function openForm(u) {
     await load();
     closeLayer();
     (document.getElementById("p-" + id) || document.getElementById("u-" + id))?.scrollIntoView({ behavior: "smooth", block: "center" });
+  };
+}
+// ---------- hub announcements (leads post them from the feed)
+function openAnn(u) {
+  $("layer").innerHTML = `<div class="scrim" id="scrim"></div>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="mt">
+    <div class="mhead"><span id="mt">${u ? "Edit announcement" : "Post a hub announcement"}</span><button id="mx" aria-label="Close">×</button></div>
+    <form class="mf" id="af" novalidate>
+      <p class="hint">Announcements show on the feed for every member. They aren't project updates, so they don't count in the impact report.</p>
+      <label for="a-name">Posted by</label>
+      <input id="a-name" name="name" maxlength="80" value="${esc(u ? u.name : ME.name)}">
+      <label for="a-text">Announcement</label>
+      <textarea id="a-text" name="text" class="tall" maxlength="5000">${esc(u?.text)}</textarea>
+      <button class="go" id="go">${u ? "Save changes" : "Post announcement"}</button>
+      <p class="msg" id="msg" aria-live="polite"></p>
+    </form>
+  </div>`;
+  const msg = (t, k) => { $("msg").textContent = t; $("msg").className = "msg" + (k ? " " + k : ""); };
+  $("mx").onclick = closeLayer; $("scrim").onclick = closeLayer;
+  $("a-text").focus();
+  $("af").onsubmit = async e => {
+    e.preventDefault();
+    const text = $("a-text").value.trim(), name = $("a-name").value.trim();
+    if (!text) { msg(ERR.empty_announcement, "bad"); return; }
+    $("go").disabled = true; msg(u ? "Saving..." : "Posting...");
+    const r = await api("announce", { id: u?.id, text, name });
+    if (!r.ok) { $("go").disabled = false; msg(ERR[r.error] || ERR.server, "bad"); return; }
+    await load(); closeLayer();
+    const el = $("p-" + r.id);
+    if (el) { el.classList.add("focus"); el.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => el.classList.remove("focus"), 4000); }
   };
 }
 $("addbtn").onclick = () => { if (MODE === "feed") location.href = UPDATES_URL + "#add"; else if (ME) openForm(null); };

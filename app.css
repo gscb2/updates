@@ -121,3 +121,7 @@ form.mf textarea.links{min-height:62px}
 .focusbar{display:flex;justify-content:space-between;align-items:center;gap:10px;background:#eef4ff;border:1px solid #c9daf3;border-radius:4px;padding:8px 12px;margin-top:14px;font-size:15px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#222;color:#fff;padding:8px 16px;border-radius:4px;font-size:15px;z-index:40}
 @media(max-width:640px){h1{font-size:32px}.logo{width:90px;height:60px}.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stats div:nth-child(3){border-left:0}.stats div:nth-child(n+3){border-top:1px solid var(--line)}.ubody{margin-left:0}.two{grid-template-columns:minmax(0,1fr)}}
+.post.ann{border-left:4px solid #1f6feb;background:#f7faff}
+.t-ann{color:#1f4f9e;background:#e6efff;border-color:#8fb3ee}
+form.mf textarea.tall{min-height:260px}
+form.mf .hint{margin:0 0 12px;color:#555;font-size:14px}
