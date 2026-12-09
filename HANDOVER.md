@@ -11,7 +11,8 @@ accounts and gets the whole thing.
 
 | Piece | Where it lives | Who owns it |
 |---|---|---|
-| **GSB2 Hub Updates** Google Sheet: every update, the member list, and a summary | Google Drive | Hub Google account |
+| **GSB2 Hub Updates** Google Sheet: every update and a summary | Google Drive | Hub Google account |
+| **GSB2 Hub Members** Google Sheet: the hub's one member list, which any hub tool can use | Google Drive | Hub Google account |
 | **GSB2 Hub Updates files** Drive folder: photos and files, one folder per update | Google Drive | Hub Google account |
 | **GSB2 hub updates** script (`apps-script/Code.gs`): checks sign-ins and reads and writes the Sheet and folder | script.google.com | Hub Google account |
 | **GSB2 Hub Updates** Google sign-in key (Client ID) | Google Cloud console | Hub Google account |
@@ -20,14 +21,18 @@ accounts and gets the whole thing.
 How it works:
 
 1. A member opens the page and presses Sign in with Google.
-2. The page sends their sign-in to the script. The script checks it with Google and then looks for the email on the Sheet's **Members** tab. Anyone not on it sees a "not on the member list" message and nothing else.
+2. The page sends their sign-in to the script. The script checks it with Google and then looks for the email on the **GSB2 Hub Members** sheet, with Status Active. Anyone not on it sees a "not on the member list" message and nothing else.
 3. Members add, edit and remove their own updates. Leads can edit or remove anyone's. Photos are made smaller in the browser before they upload. Each update takes up to 5 files of up to 10 MB each.
 4. The page holds no updates itself. The repository is public, but it only has the page's code. Updates, photos and files stay in the hub's private Sheet and Drive folder.
 
 ## The Sheet
 
 - **Updates:** one row per update. Columns: ID, Submitted, Email, Name, Project, Date, Month, Type, Headline, What happened, People reached, Volunteer hours, Links, Files folder, Files (a technical list the page uses; leave it alone), Last edited. Leads can fix typos straight in the Sheet. Don't change the ID or Files columns, or reorder columns.
-- **Members:** Email, Name, Role (Member or Lead), Notes. Add a row to let someone in; delete the row to take them off. Changes apply within a minute.
+The member list is a separate Sheet, **GSB2 Hub Members**, so other hub tools can use the same list:
+
+- **Members tab:** Email, Name, Hub role, Access (Member or Lead), Status (Active, Alumni or Paused), Notes. Add a row to let someone in. Set Status to Alumni when someone leaves, rather than deleting the row. Changes apply within a minute.
+- **Read me tab:** what each column means, for anyone building another hub tool on it.
+- The script finds it through the script property MEMBERS_SHEET_ID. Keep it private to the hub account; tools read it from inside the account.
 - **Summary:** totals by project, by month and by type (updates, people reached, volunteer hours), and all-time totals. Use it for the impact report. To report on one hub year, filter the Updates tab by Date, or copy the Summary formulas and add a date condition.
 
 Never share the Sheet or the files folder with "Anyone with the link". Share them only with named leads if they want to open them directly.
@@ -48,11 +53,11 @@ All of this is done signed in as the hub Google account.
    4. Optional check: choose **selfTest** and press **Run**. The log should end with "All good".
    5. **Deploy** > **New deployment** > gear > **Web app**. Execute as **Me**, Who has access **Anyone**. Press **Deploy** and copy the **Web app URL** (ends in `/exec`).
 3. **Page:** in the `gscb2/updates` repository, edit `config.js`: put the Client ID in `clientId` and the Web app URL in `apiUrl`, and commit. In Settings > Pages, Source is **Deploy from a branch**, branch `main`, folder `/ (root)`. The page is at https://gscb2.github.io/updates/ a minute later.
-4. **Members:** add each member's Google email on the Sheet's Members tab, with Role Member or Lead.
+4. **Members:** setup makes the GSB2 Hub Members sheet and fills it once from "Member Info GSB2 Shapers" (name, email and hub role only). Check it, and set Access to Lead for the people who should manage everyone's updates.
 
 ## Everyday jobs
 
-- **Let someone in or take them off:** edit the Members tab.
+- **Let someone in or take them off:** edit the GSB2 Hub Members sheet (Status Active to let in, Alumni or Paused to take off).
 - **Fix or remove an update:** on the page (its author or any Lead), or straight in the Sheet.
 - **Changed `Code.gs`:** paste it into the script project and save, then **Deploy > Manage deployments > pencil icon > Version: New version > Deploy**. This keeps the same Web app URL. Don't use New deployment for an update: that makes a new address and the page stops working until `config.js` is changed.
 - **Removed updates:** their files go to the hub account's Drive trash, where they can be restored for 30 days.
@@ -63,6 +68,6 @@ All of this is done signed in as the hub Google account.
 
 1. Change the hub Google account's password and recovery details to the new team's.
 2. Do the same for the hub GitHub account.
-3. Update the Members tab: make the new curators Leads and remove anyone who has left.
+3. Update the GSB2 Hub Members sheet: make the new curators Leads and set anyone who has left to Alumni.
 
 Nothing else is tied to a person.
