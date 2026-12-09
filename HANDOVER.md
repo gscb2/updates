@@ -30,7 +30,7 @@ How it works:
 - **Updates:** one row per update. Columns: ID, Submitted, Email, Name, Project, Date, Month, Type, Headline, What happened, People reached, Volunteer hours, Links, Files folder, Files (a technical list the page uses; leave it alone), Last edited. Leads can fix typos straight in the Sheet. Don't change the ID or Files columns, or reorder columns.
 The member list is a separate Sheet, **GSB2 Hub Members**, so other hub tools can use the same list:
 
-- **Members tab:** Email, Name, Hub role, Access (Member or Lead), Status (Active, Alumni or Paused), Notes. Add a row to let someone in. Set Status to Alumni when someone leaves, rather than deleting the row. Changes apply within a minute.
+- **Members tab:** Email, Name, Hub role, Access (Member or Lead), Status (Active, Alumni or Paused), Notes. Add a row to let someone in. Set Status to Alumni when someone leaves, rather than deleting the row. A person you add can sign in straight away; removing someone or setting them to Alumni takes effect within 10 minutes.
 - **Read me tab:** what each column means, for anyone building another hub tool on it.
 - The script finds it through the script property MEMBERS_SHEET_ID. Keep it private to the hub account; tools read it from inside the account.
 - **Summary:** totals by project, by month and by type (updates, people reached, volunteer hours), and all-time totals. Use it for the impact report. To report on one hub year, filter the Updates tab by Date, or copy the Summary formulas and add a date condition.

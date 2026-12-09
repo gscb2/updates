@@ -25,6 +25,7 @@ h1{font-weight:400;font-size:40px;color:#555;margin:4px 0 12px;line-height:1.2}
 .logo{flex:none;width:120px;height:80px;object-fit:contain}
 .gate{border:1px solid var(--line);border-radius:6px;padding:28px 24px;margin:26px 0;text-align:center;background:#fafbfd}
 .gate p{margin:0 0 16px;color:#444}
+.gate .note{display:inline-block;max-width:620px;margin:0 0 18px;padding:10px 14px;border:1px solid #e6c36a;border-radius:6px;background:#fff8e1;color:#4a3b00;font-size:15px;text-align:left}
 .gate .small{font-size:15px;color:var(--mut);margin:14px 0 0}
 #gbtn{display:inline-block;min-height:44px}
 .who{display:flex;flex-wrap:wrap;gap:6px 14px;align-items:center;justify-content:flex-end;font-size:15px;color:var(--mut);margin:14px 0 0}
@@ -115,7 +116,8 @@ form.mf textarea.links{min-height:62px}
   </div>
 
   <section class="gate" id="gate">
-    <p id="gatemsg">This page is for hub members. Sign in with the Google account the hub has on its member list.</p>
+    <p id="gatemsg">This page is for Global Shapers Bengaluru II hub members.</p>
+    <p class="note" id="gatenote"><strong>Please sign in with the Gmail account you use for the hub</strong>, the one that hub emails come to. Any other Google account won't be on the member list.</p>
     <div id="gbtn"></div>
     <p class="small" id="gatesmall"></p>
   </section>
@@ -195,7 +197,7 @@ function signedOut(r) {
   $("app").hidden = true; $("gate").hidden = false; closeLayer();
   if (r && r.error === "not_member") {
     $("gatemsg").textContent = `${r.email || "That account"} isn't on the hub member list yet.`;
-    $("gatesmall").textContent = "Ask a hub lead to add this email, then sign in again in a minute or two. Or sign in with another Google account.";
+    $("gatesmall").textContent = "Ask a hub lead to add this email, then sign in again. Or sign in with another Google account.";
   } else if (r && r.error === "signin") {
     $("gatemsg").textContent = ERR.signin;
     $("gatesmall").textContent = "";
@@ -205,17 +207,38 @@ function signedOut(r) {
 
 async function onCredential(resp) {
   token = resp.credential; sessionStorage.setItem("hubToken", token);
-  $("gatesmall").textContent = "Checking the member list...";
   await start();
 }
 
+// The name in Google's sign-in, read on this page only to greet you while the hub checks the list.
+function tokenName() {
+  try {
+    const p = JSON.parse(decodeURIComponent(escape(atob(token.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")))));
+    return p.name || p.email || "";
+  } catch (e) { return ""; }
+}
+
 async function start() {
-  const me = await api("me");
-  if (!me.ok) { if (me.error !== "signin" && me.error !== "not_member") $("gatesmall").textContent = ERR[me.error] || ERR.server; return; }
-  ME = me;
+  // Show the page straight away; the hub's check and the updates arrive in one call.
+  const guess = tokenName();
   $("gate").hidden = true; $("app").hidden = false;
-  $("whoami").textContent = `Signed in as ${me.name || me.email}${me.role === "Lead" ? " (hub lead)" : ""}`;
-  await load();
+  $("whoami").textContent = guess ? `Signing in as ${guess}...` : "Signing in...";
+  $("list").innerHTML = '<p class="empty">Checking the member list and loading updates...</p>';
+  let r = await api("start");
+  if (!r.ok && r.error === "bad_request") {            // older script version without "start"
+    const me = await api("me");
+    r = me.ok ? Object.assign(me, { updates: (await api("list")).updates || [] }) : me;
+  }
+  if (!r.ok) {
+    if (r.error !== "signin" && r.error !== "not_member") {
+      $("app").hidden = true; $("gate").hidden = false;
+      $("gatesmall").textContent = ERR[r.error] || ERR.server;
+    }
+    return;
+  }
+  ME = r;
+  $("whoami").textContent = `Signed in as ${r.name || r.email}${r.role === "Lead" ? " (hub lead)" : ""}`;
+  ALL = r.updates || []; render();
 }
 
 async function load() {
@@ -470,7 +493,7 @@ function openForm(u) {
     document.getElementById("u-" + id)?.scrollIntoView({ behavior: "smooth", block: "center" });
   };
 }
-$("addbtn").onclick = () => openForm(null);
+$("addbtn").onclick = () => { if (ME) openForm(null); };
 
 initGoogle();
 }
