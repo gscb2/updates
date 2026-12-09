@@ -5,7 +5,10 @@
  * Every update goes into the private "GSB2 Hub Updates" Google Sheet, and every photo or file
  * goes into the private "GSB2 Hub Updates files" Drive folder. Both belong to the hub account.
  * The public web page holds no updates; it asks this script for them after a member signs in
- * with Google, and this script answers only people whose email is on the Members tab.
+ * with Google, and this script answers only people who are Active on the hub's member sheet.
+ *
+ * The member sheet, "GSB2 Hub Members", is its own private Sheet in the hub Drive so that any
+ * hub tool can use it as the one list of who is in the hub. This script only reads it.
  *
  * One-time setup (HANDOVER.md has the full steps with every click):
  *   1. Signed in as the hub account, open script.google.com, create a project, paste this file in as Code.gs.
@@ -13,14 +16,15 @@
  *      GOOGLE_CLIENT_ID = the Client ID of the hub's Google sign-in key (ends in .apps.googleusercontent.com).
  *   3. Choose the function "setup" and press Run. Google asks the hub account to allow the script to
  *      manage its sheets and Drive files and to check sign-ins; that approval is the hub owner's to give.
- *      The log shows the Sheet's link. Add members' emails on its Members tab.
+ *      The log shows the links. Setup also makes the "GSB2 Hub Members" sheet (or reuses it when the
+ *      MEMBERS_SHEET_ID property is set) and fills it once from "Member Info GSB2 Shapers" if found.
  *   4. Deploy > New deployment > type "Web app". Execute as: Me. Who has access: Anyone. Deploy.
  *      Put the Web app URL (ends in /exec) in config.js on the website as apiUrl.
  *      After any later change to this file: Deploy > Manage deployments > pencil > Version: New version > Deploy.
  *      That keeps the same address. "New deployment" would make a new address and the page would stop working.
  *
  * "Anyone" only lets the page reach this script. Each request carries the member's Google sign-in,
- * which this script checks with Google, and then checks the email against the Members tab.
+ * which this script checks with Google, and then checks the email against the member sheet.
  */
 
 const TIME_ZONE = 'Asia/Kolkata';
@@ -31,7 +35,8 @@ const TYPES = ['Milestone', 'Event held', 'Partnership', 'Media or recognition',
 const UPDATE_COLS = ['ID', 'Submitted', 'Email', 'Name', 'Project', 'Date', 'Month', 'Type', 'Headline',
   'What happened', 'People reached', 'Volunteer hours', 'Links', 'Files folder', 'Files', 'Last edited'];
 const C = {}; UPDATE_COLS.forEach((h, i) => { C[h] = i; });
-const MEMBER_COLS = ['Email', 'Name', 'Role', 'Notes'];
+const MEMBER_COLS = ['Email', 'Name', 'Hub role', 'Access', 'Status', 'Notes'];
+const MEMBER_SOURCE_NAME = 'Member Info GSB2 Shapers';   // filled in once from this sheet, if found
 
 /** Creates the Sheet and the files folder. Safe to run again: it reuses what it made. */
 function setup() {
@@ -53,17 +58,6 @@ function setup() {
     up.getRange('K:L').setNumberFormat('0.##');
     up.getRange('O:O').setWrap(false);
     up.setColumnWidth(C['What happened'] + 1, 380);
-  }
-
-  let mem = ss.getSheetByName('Members');
-  if (!mem) {
-    mem = ss.insertSheet('Members');
-    mem.getRange(1, 1, 1, MEMBER_COLS.length).setValues([MEMBER_COLS]).setFontWeight('bold');
-    mem.setFrozenRows(1);
-    mem.appendRow([Session.getEffectiveUser().getEmail(), 'Hub account', 'Lead',
-      'Role is Member or Lead. Leads can edit or remove any update on the page. Remove a row to take someone off.']);
-    mem.getRange('C2:C').setDataValidation(SpreadsheetApp.newDataValidation()
-      .requireValueInList(['Member', 'Lead'], true).setAllowInvalid(false).build());
   }
 
   let sum = ss.getSheetByName('Summary');
@@ -96,9 +90,84 @@ function setup() {
   // Check Google sign-in checking works now rather than on the first member.
   UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true });
 
+  const members = setupMembers();
   Logger.log('Hub updates Sheet: ' + ss.getUrl());
+  Logger.log('Hub member sheet: ' + members.getUrl());
   Logger.log('Files folder: ' + folder.getUrl());
   if (!props.getProperty('GOOGLE_CLIENT_ID')) Logger.log('GOOGLE_CLIENT_ID is not set yet, so nobody can sign in until it is. See step 2 at the top.');
+}
+
+/**
+ * Makes the shared "GSB2 Hub Members" sheet, or reuses the one in MEMBERS_SHEET_ID.
+ * On first creation it copies Name, Email and hub role (nothing else) from the newest Sheet
+ * whose name contains MEMBER_SOURCE_NAME, and adds the hub account as a Lead.
+ * Safe to run again: an existing member sheet is never overwritten.
+ */
+function setupMembers() {
+  const props = PropertiesService.getScriptProperties();
+  let ms = null;
+  try { ms = props.getProperty('MEMBERS_SHEET_ID') && SpreadsheetApp.openById(props.getProperty('MEMBERS_SHEET_ID')); } catch (err) { ms = null; }
+  if (!ms) {
+    ms = SpreadsheetApp.create('GSB2 Hub Members');
+    props.setProperty('MEMBERS_SHEET_ID', ms.getId());
+    const sh = ms.getSheets()[0];
+    sh.setName('Members');
+    sh.getRange(1, 1, 1, MEMBER_COLS.length).setValues([MEMBER_COLS]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+
+    const rows = [[Session.getEffectiveUser().getEmail(), 'Hub account', '', 'Lead', 'Active', 'Shared hub login']];
+    const seen = { [normEmail_(rows[0][0])]: true };
+    const src = newestSheetNamed_(MEMBER_SOURCE_NAME);
+    if (src) {
+      const data = src.getSheets()[0].getDataRange().getValues();
+      const h = data.findIndex(r => r.some(c => /^\s*email\s*$/i.test(String(c))));
+      if (h >= 0) {
+        const col = re => data[h].findIndex(c => re.test(String(c).trim()));
+        const ce = col(/^email$/i), cn = col(/^(shaper|name)$/i), cr = col(/^hub.?level$/i);
+        data.slice(h + 1).forEach(r => {
+          const email = String(r[ce] || '').trim();
+          if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || seen[normEmail_(email)]) return;
+          seen[normEmail_(email)] = true;
+          rows.push([email, cn >= 0 ? String(r[cn] || '').trim() : '', cr >= 0 ? String(r[cr] || '').trim() : '', 'Member', 'Active', '']);
+        });
+      }
+      Logger.log('Filled the member sheet from "' + src.getName() + '": ' + (rows.length - 1) + ' people.');
+    }
+    sh.getRange(2, 1, rows.length, MEMBER_COLS.length).setValues(rows);
+    sh.getRange('D2:D').setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Member', 'Lead'], true).setAllowInvalid(false).build());
+    sh.getRange('E2:E').setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Active', 'Alumni', 'Paused'], true).setAllowInvalid(false).build());
+    sh.setColumnWidth(1, 260); sh.setColumnWidth(2, 200); sh.setColumnWidth(6, 260);
+
+    const about = ms.insertSheet('Read me');
+    about.getRange(1, 1, 8, 1).setValues([
+      ['GSB2 Hub Members: the one list of who is in the Global Shapers Bengaluru II hub. Hub tools read it; keep it up to date here.'],
+      ['Email: the Google account each person signs in with. One row per person.'],
+      ['Name: how their name should show in hub tools.'],
+      ['Hub role: their hub position, if any (for example Curator, Impact Officer). Information only.'],
+      ['Access: Member or Lead. In hub tools a Lead can manage everyone\'s entries (for example edit or remove any update on the hub updates page).'],
+      ['Status: Active, Alumni or Paused. Only Active people can sign in to hub tools. Change to Alumni when someone leaves instead of deleting the row.'],
+      ['Notes: anything else. Do not add phone numbers, birthdays or other personal details here.'],
+      ['Keep this sheet private to the hub account. Tools read it from inside the hub account, so it never needs sharing.'],
+    ]).setWrap(true);
+    about.setColumnWidth(1, 900);
+    ms.setActiveSheet(sh);
+  }
+
+  // The first version kept members on a tab inside the updates Sheet; that tab is no longer used.
+  const old = ss_().getSheetByName('Members');
+  if (old && old.getLastRow() <= 2) ss_().deleteSheet(old);
+
+  CacheService.getScriptCache().remove('members');
+  return ms;
+}
+
+function newestSheetNamed_(name) {
+  const it = DriveApp.searchFiles('title contains "' + name.replace(/"/g, '') + '" and mimeType = "application/vnd.google-apps.spreadsheet" and trashed = false');
+  let best = null;
+  while (it.hasNext()) { const f = it.next(); if (!best || f.getLastUpdated() > best.getLastUpdated()) best = f; }
+  return best && SpreadsheetApp.openById(best.getId());
 }
 
 // ---------------------------------------------------------------- web app
@@ -140,7 +209,7 @@ const normEmail_ = e => {
   return e;
 };
 
-/** Checks the Google sign-in with Google, then the Members tab. */
+/** Checks the Google sign-in with Google, then the hub member sheet. */
 function auth_(token) {
   token = String(token || '');
   if (!token || token.length > 4000) return { ok: false, error: 'signin' };
@@ -172,13 +241,21 @@ function members_() {
   const cache = CacheService.getScriptCache();
   const hit = cache.get('members');
   if (hit) return JSON.parse(hit);
-  const rows = sheet_('Members').getDataRange().getValues().slice(1);
+  const id = PropertiesService.getScriptProperties().getProperty('MEMBERS_SHEET_ID');
   const out = {};
-  rows.forEach(r => {
-    const email = normEmail_(r[0]);
-    if (email.includes('@')) out[email] = { name: String(r[1] || '').trim(), role: /lead/i.test(r[2]) ? 'Lead' : 'Member' };
-  });
-  cache.put('members', JSON.stringify(out), 60);   // edits to the Members tab apply within a minute
+  if (id) {
+    const book = SpreadsheetApp.openById(id);
+    const data = (book.getSheetByName('Members') || book.getSheets()[0]).getDataRange().getValues();
+    const head = (data[0] || []).map(c => String(c).trim().toLowerCase());
+    const ce = head.indexOf('email'), cn = head.indexOf('name'), ca = head.indexOf('access'), cs = head.indexOf('status');
+    data.slice(1).forEach(r => {
+      const email = normEmail_(r[ce]);
+      const status = cs >= 0 ? String(r[cs] || '').trim() : '';
+      if (!email.includes('@') || (status && !/^active$/i.test(status))) return;
+      out[email] = { name: cn >= 0 ? String(r[cn] || '').trim() : '', role: ca >= 0 && /lead/i.test(r[ca]) ? 'Lead' : 'Member' };
+    });
+  }
+  cache.put('members', JSON.stringify(out), 60);   // edits to the member sheet apply within a minute
   return out;
 }
 
