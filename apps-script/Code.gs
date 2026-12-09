@@ -36,6 +36,10 @@ const UPDATE_COLS = ['ID', 'Submitted', 'Email', 'Name', 'Project', 'Date', 'Mon
   'What happened', 'People reached', 'Volunteer hours', 'Links', 'Files folder', 'Files', 'Last edited'];
 const C = {}; UPDATE_COLS.forEach((h, i) => { C[h] = i; });
 const MEMBER_COLS = ['Email', 'Name', 'Hub role', 'Access', 'Status', 'Notes'];
+// Likes and comments live in their own tabs of the updates Sheet, made the first time they are needed.
+const LIKE_COLS = ['Update ID', 'Email', 'Name', 'Liked at'];
+const COMMENT_COLS = ['Comment ID', 'Update ID', 'Email', 'Name', 'Comment', 'Posted at'];
+const MAX_COMMENT = 1000;
 const MEMBER_SOURCE_NAME = 'Member Info GSB2 Shapers';   // filled in once from this sheet, if found
 
 /** Creates the Sheet and the files folder. Safe to run again: it reuses what it made. */
@@ -186,6 +190,7 @@ function doPost(e) {
       const run = {
         start: start_, me: me_, list: list_, add: add_, edit: edit_, remove: remove_,
         upload: upload_, file: file_, removeFile: removeFile_,
+        like: like_, comment: comment_, delComment: delComment_,
       }[d.action];
       result = run ? run(me, d) : { ok: false, error: 'bad_request' };
     }
@@ -268,15 +273,15 @@ function ss_() { return SpreadsheetApp.openById(PropertiesService.getScriptPrope
 function sheet_(name) { return ss_().getSheetByName(name); }
 function folder_() { return DriveApp.getFolderById(PropertiesService.getScriptProperties().getProperty('FOLDER_ID')); }
 
-function rows_() {
-  const sh = sheet_('Updates');
+function rows_(book) {
+  const sh = (book || ss_()).getSheetByName('Updates');
   const last = sh.getLastRow();
   if (last < 2) return { sh, rows: [] };
   return { sh, rows: sh.getRange(2, 1, last - 1, UPDATE_COLS.length).getValues() };
 }
 
-function find_(id) {
-  const { sh, rows } = rows_();
+function find_(id, book) {
+  const { sh, rows } = rows_(book);
   const i = rows.findIndex(r => String(r[C.ID]) === String(id || ''));
   return i < 0 ? null : { sh, row: rows[i], rowNum: i + 2 };
 }
@@ -284,6 +289,54 @@ function find_(id) {
 const files_ = r => { try { return JSON.parse(r[C.Files] || '[]'); } catch (err) { return []; } };
 const canEdit_ = (me, r) => me.role === 'Lead' || normEmail_(r[C.Email]) === normEmail_(me.email);
 const dateText_ = v => v instanceof Date ? Utilities.formatDate(v, TIME_ZONE, 'yyyy-MM-dd') : String(v || '');
+
+/** The Likes or Comments tab, made with its header row the first time it is needed. */
+function tab_(book, name, cols) {
+  let sh = book.getSheetByName(name);
+  if (!sh) {
+    sh = book.insertSheet(name);
+    sh.getRange(1, 1, 1, cols.length).setValues([cols]).setFontWeight('bold');
+    sh.setFrozenRows(1);
+  }
+  return sh;
+}
+function tabRows_(sh, n) {
+  const last = sh.getLastRow();
+  return last < 2 ? [] : sh.getRange(2, 1, last - 1, n).getValues();
+}
+const iso_ = v => v instanceof Date ? v.toISOString() : String(v || '');
+
+/** Likes and comments for every update, keyed by update ID, as the signed-in member sees them. */
+function social_(me, book) {
+  const out = {};
+  const get = id => out[id] || (out[id] = { likes: [], liked: false, comments: [] });
+  tabRows_(tab_(book, 'Likes', LIKE_COLS), LIKE_COLS.length).forEach(r => {
+    if (!r[0]) return;
+    const s = get(String(r[0]));
+    s.likes.push(String(r[2] || r[1]));
+    if (normEmail_(r[1]) === normEmail_(me.email)) s.liked = true;
+  });
+  tabRows_(tab_(book, 'Comments', COMMENT_COLS), COMMENT_COLS.length).forEach(r => {
+    if (!r[0] || !r[1]) return;
+    get(String(r[1])).comments.push({
+      id: String(r[0]), name: String(r[3] || ''), text: String(r[4] || ''), at: iso_(r[5]),
+      mine: normEmail_(r[2]) === normEmail_(me.email),
+      canDelete: me.role === 'Lead' || normEmail_(r[2]) === normEmail_(me.email),
+    });
+  });
+  Object.keys(out).forEach(k => out[k].comments.sort((a, b) => a.at.localeCompare(b.at)));
+  return out;
+}
+
+/** All updates with their likes and comments, newest first. */
+function allUpdates_(me, book) {
+  const { rows } = rows_(book);
+  const soc = social_(me, book);
+  const empty = { likes: [], liked: false, comments: [] };
+  const updates = rows.filter(r => r[C.ID]).map(r => Object.assign(view_(me, r), soc[String(r[C.ID])] || empty))
+    .sort((a, b) => (b.date + b.submitted).localeCompare(a.date + a.submitted));
+  return { rows, updates };
+}
 
 function view_(me, r) {
   return {
@@ -332,19 +385,77 @@ function me_(me) {
 
 /** Everything the page needs right after sign-in, in one call: who you are and all updates. */
 function start_(me) {
-  const { rows } = rows_();
+  const { rows, updates } = allUpdates_(me, ss_());
   const projects = Array.from(new Set(rows.map(r => String(r[C.Project]).trim()).filter(Boolean))).sort();
-  const updates = rows.filter(r => r[C.ID]).map(r => view_(me, r))
-    .sort((a, b) => (b.date + b.submitted).localeCompare(a.date + a.submitted));
   return { ok: true, email: me.email, name: me.name, role: me.role, projects, types: TYPES,
     maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES, updates };
 }
 
 function list_(me) {
-  const { rows } = rows_();
-  const updates = rows.filter(r => r[C.ID]).map(r => view_(me, r))
-    .sort((a, b) => (b.date + b.submitted).localeCompare(a.date + a.submitted));
-  return { ok: true, updates };
+  return { ok: true, updates: allUpdates_(me, ss_()).updates };
+}
+
+/** Likes and comments of one update, sent back after each change so the page can redraw it. */
+function socialOf_(me, book, id) {
+  return social_(me, book)[String(id)] || { likes: [], liked: false, comments: [] };
+}
+
+/** Likes an update, or takes the like back if this member already liked it. One like per member. */
+function like_(me, d) {
+  const id = String(d.id || '');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const book = ss_();
+    if (!find_(id, book)) return { ok: false, error: 'gone' };
+    const sh = tab_(book, 'Likes', LIKE_COLS);
+    const rows = tabRows_(sh, LIKE_COLS.length);
+    const i = rows.findIndex(r => String(r[0]) === id && normEmail_(r[1]) === normEmail_(me.email));
+    if (i >= 0) sh.deleteRow(i + 2);
+    else sh.appendRow([id, me.email, me.name, new Date()]);
+    return Object.assign({ ok: true, id }, socialOf_(me, book, id));
+  } finally { lock.releaseLock(); }
+}
+
+function comment_(me, d) {
+  const id = String(d.id || '');
+  const text = String(d.text || '').trim().slice(0, MAX_COMMENT);
+  if (!text) return { ok: false, error: 'empty_comment' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const book = ss_();
+    if (!find_(id, book)) return { ok: false, error: 'gone' };
+    // A leading = + - or @ would make the Sheet treat the comment as a formula, so it gets a quote mark.
+    const safe = /^[=+\-@]/.test(text) ? "'" + text : text;
+    tab_(book, 'Comments', COMMENT_COLS).appendRow([Utilities.getUuid().slice(0, 8), id, me.email, me.name, safe, new Date()]);
+    return Object.assign({ ok: true, id }, socialOf_(me, book, id));
+  } finally { lock.releaseLock(); }
+}
+
+/** Deletes a comment. The person who wrote it, or a hub lead, can do this. */
+function delComment_(me, d) {
+  const cid = String(d.commentId || '');
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const book = ss_();
+    const sh = tab_(book, 'Comments', COMMENT_COLS);
+    const rows = tabRows_(sh, COMMENT_COLS.length);
+    const i = rows.findIndex(r => String(r[0]) === cid);
+    if (i < 0) return { ok: false, error: 'gone' };
+    if (me.role !== 'Lead' && normEmail_(rows[i][2]) !== normEmail_(me.email)) return { ok: false, error: 'not_yours' };
+    const id = String(rows[i][1]);
+    sh.deleteRow(i + 2);
+    return Object.assign({ ok: true, id }, socialOf_(me, book, id));
+  } finally { lock.releaseLock(); }
+}
+
+/** Removes the likes and comments of an update that was removed. */
+function dropSocial_(book, id) {
+  [['Likes', LIKE_COLS, 0], ['Comments', COMMENT_COLS, 1]].forEach(([name, cols, col]) => {
+    const sh = book.getSheetByName(name);
+    if (!sh) return;
+    const rows = tabRows_(sh, cols.length);
+    for (let i = rows.length - 1; i >= 0; i--) if (String(rows[i][col]) === String(id)) sh.deleteRow(i + 2);
+  });
 }
 
 function add_(me, d) {
@@ -394,6 +505,7 @@ function remove_(me, d) {
     const m = link.match(/folders\/([\w-]+)/);
     if (m) { try { DriveApp.getFolderById(m[1]).setTrashed(true); } catch (err) { /* already gone */ } }
     hit.sh.deleteRow(hit.rowNum);
+    dropSocial_(hit.sh.getParent(), String(hit.row[C.ID]));
     return { ok: true };
   } finally { lock.releaseLock(); }
 }
@@ -473,8 +585,17 @@ function selfTest() {
   if (!listed.updates.some(u => u.id === added.id && u.files.length === 1)) throw new Error('list did not show the test update');
   log('file', file_(me, { fileId: up.file.id }));
   log('edit', edit_(me, { id: added.id, fields: Object.assign({}, fields, { reached: '4' }) }));
+  const liked = log('like', like_(me, { id: added.id }));
+  if (!liked.liked || liked.likes.length !== 1) throw new Error('like did not count');
+  const unliked = log('unlike', like_(me, { id: added.id }));
+  if (unliked.liked || unliked.likes.length !== 0) throw new Error('unlike did not count');
+  const said = log('comment', comment_(me, { id: added.id, text: '=test comment' }));
+  if (said.comments.length !== 1 || said.comments[0].text !== '=test comment') throw new Error('comment did not save as text');
+  log('delComment', delComment_(me, { commentId: said.comments[0].id }));
+  log('comment again', comment_(me, { id: added.id, text: 'left for the remove step' }));
   log('removeFile', removeFile_(me, { id: added.id, fileId: up.file.id }));
   log('remove', remove_(me, { id: added.id }));
+  if (socialOf_(me, ss_(), added.id).comments.length) throw new Error('remove left a comment behind');
   log('me', me_(me));
   Logger.log('All good. The test update and its folder are gone (the folder is in the hub Drive trash).');
 }
