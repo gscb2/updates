@@ -184,7 +184,7 @@ function doPost(e) {
     if (!me.ok) result = me;
     else {
       const run = {
-        me: me_, list: list_, add: add_, edit: edit_, remove: remove_,
+        start: start_, me: me_, list: list_, add: add_, edit: edit_, remove: remove_,
         upload: upload_, file: file_, removeFile: removeFile_,
       }[d.action];
       result = run ? run(me, d) : { ok: false, error: 'bad_request' };
@@ -232,14 +232,17 @@ function auth_(token) {
     cache.put(key, JSON.stringify(who), Math.max(1, Math.min(600, Number(t.exp) - now)));
   }
 
-  const m = members_()[normEmail_(who.email)];
+  // The member list is cached for 10 minutes. Someone just added to the sheet is not in the
+  // cached copy yet, so a miss reads the sheet again before turning them away.
+  let m = members_()[normEmail_(who.email)];
+  if (!m) m = members_(true)[normEmail_(who.email)];
   if (!m) return { ok: false, error: 'not_member', email: who.email };
   return { ok: true, email: who.email, name: m.name || who.gname, role: m.role };
 }
 
-function members_() {
+function members_(fresh) {
   const cache = CacheService.getScriptCache();
-  const hit = cache.get('members');
+  const hit = !fresh && cache.get('members');
   if (hit) return JSON.parse(hit);
   const id = PropertiesService.getScriptProperties().getProperty('MEMBERS_SHEET_ID');
   const out = {};
@@ -255,7 +258,7 @@ function members_() {
       out[email] = { name: cn >= 0 ? String(r[cn] || '').trim() : '', role: ca >= 0 && /lead/i.test(r[ca]) ? 'Lead' : 'Member' };
     });
   }
-  cache.put('members', JSON.stringify(out), 60);   // edits to the member sheet apply within a minute
+  cache.put('members', JSON.stringify(out), 600);   // a new member gets in at once; a removed one within 10 minutes
   return out;
 }
 
@@ -325,6 +328,16 @@ function me_(me) {
   const projects = Array.from(new Set(rows.map(r => String(r[C.Project]).trim()).filter(Boolean))).sort();
   return { ok: true, email: me.email, name: me.name, role: me.role, projects, types: TYPES,
     maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES };
+}
+
+/** Everything the page needs right after sign-in, in one call: who you are and all updates. */
+function start_(me) {
+  const { rows } = rows_();
+  const projects = Array.from(new Set(rows.map(r => String(r[C.Project]).trim()).filter(Boolean))).sort();
+  const updates = rows.filter(r => r[C.ID]).map(r => view_(me, r))
+    .sort((a, b) => (b.date + b.submitted).localeCompare(a.date + a.submitted));
+  return { ok: true, email: me.email, name: me.name, role: me.role, projects, types: TYPES,
+    maxFiles: MAX_FILES, maxFileBytes: MAX_FILE_BYTES, updates };
 }
 
 function list_(me) {
