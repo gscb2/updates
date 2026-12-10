@@ -211,6 +211,7 @@ function card(u) {
       ? `<button class="thumb img" data-file="${esc(f.id)}" data-up="${esc(u.id)}" title="${esc(f.name)}"><span>${esc(f.name)}</span></button>`
       : `<button class="fileb" data-file="${esc(f.id)}" data-up="${esc(u.id)}">${esc(f.name)} <small>${sz(f.size)}</small></button>`).join("");
     body = `<div class="ubody">
+      ${u.canEdit ? `<div class="ownrow">${menu(u)}</div>` : ""}
       ${u.text ? `<p class="txt">${esc(u.text)}</p>` : ""}
       ${links ? `<h3>Links</h3><ul>${links}</ul>` : ""}
       ${files ? `<h3>Photos and files</h3><div class="thumbs">${files}</div>` : ""}
@@ -238,22 +239,32 @@ const when = iso => {
 const dayText = ymd => { const d = ymd.split("-"); return `${Number(d[2])} ${MONS[Number(d[1]) - 1]} ${d[0]}`; };
 const names = list => list.length <= 3 ? list.join(list.length === 2 ? " and " : ", ").replace(/, ([^,]*)$/, " and $1") : `${list.slice(0, 2).join(", ")} and ${list.length - 2} others`;
 
+// Edit and Remove sit in a small menu in the post's top corner, away from Like, Comment and Copy link.
+function menu(u) {
+  if (!u.canEdit) return "";
+  return `<span class="pmenu"><button class="dots" data-menu="${esc(u.id)}" aria-haspopup="true" aria-expanded="false" aria-label="More options for this post" title="More options">⋯</button>
+    <span class="mlist" hidden><button data-edit="${esc(u.id)}">Edit</button><button class="danger" data-del="${esc(u.id)}">Remove...</button></span></span>`;
+}
+function closeMenus(except) {
+  document.querySelectorAll(".pmenu .mlist").forEach(m => { if (m !== except) { m.hidden = true; m.previousElementSibling?.setAttribute("aria-expanded", "false"); } });
+}
+document.addEventListener("click", e => { if (!e.target.closest(".pmenu")) closeMenus(); });
+
 function social(u) {
   const likes = u.likes || [], cm = u.comments || [];
   return `<div class="pbar">
       <button class="likeb" data-like="${esc(u.id)}" aria-pressed="${!!u.liked}">${u.liked ? "♥ Liked" : "♡ Like"}${likes.length ? ` · ${likes.length}` : ""}</button>
       <span>${cm.length ? `${cm.length} comment${cm.length > 1 ? "s" : ""}` : "No comments yet"}</span>
       <button class="linkbtn" data-copy="${esc(u.id)}">Copy link</button>
-      ${u.canEdit ? `<button class="linkbtn" data-edit="${esc(u.id)}">Edit</button><button class="linkbtn danger" data-del="${esc(u.id)}">Remove</button>` : ""}
     </div>
     ${likes.length ? `<p class="likers">Liked by ${esc(names(likes))}</p>` : ""}
-    ${cm.length ? `<ul class="cmts">${cm.map(c => `<li><span class="cm"><b>${esc(c.name)}</b> · ${esc(when(c.at))}${c.canDelete ? ` · <button class="linkbtn danger" data-delc="${esc(c.id)}">Delete</button>` : ""}</span><p>${esc(c.text)}</p></li>`).join("")}</ul>` : ""}
+    ${cm.length ? `<ul class="cmts">${cm.map(c => `<li><span class="cm"><span><b>${esc(c.name)}</b> · ${esc(when(c.at))}</span>${c.canDelete ? `<button class="linkbtn danger cdel" data-delc="${esc(c.id)}">Delete</button>` : ""}</span><p>${esc(c.text)}</p></li>`).join("")}</ul>` : ""}
     <form class="cform" data-cform="${esc(u.id)}"><textarea name="c" maxlength="1000" placeholder="Write a comment" aria-label="Write a comment"></textarea><button>Post</button></form>`;
 }
 
 function annPost(u) {
   return `<article class="post ann${u.id === FOCUS ? " focus" : ""}" id="p-${esc(u.id)}">
-    <div class="phead"><span><b>${esc(u.name)}</b> · ${esc(when(u.submitted))}${u.edited ? " · edited" : ""}</span><span class="tag t-ann">Hub announcement</span></div>
+    <div class="phead"><span><b>${esc(u.name)}</b> · ${esc(when(u.submitted))}${u.edited ? " · edited" : ""}</span><span class="pright"><span class="tag t-ann">Hub announcement</span>${menu(u)}</span></div>
     <p class="txt">${esc(u.text)}</p>
     ${social(u)}
   </article>`;
@@ -267,7 +278,7 @@ function post(u) {
   if (u.hours) tags.push(`<span class="tag t-num">${nfmt(u.hours)} hrs</span>`);
   const links = u.links.map(l => /^https?:\/\//i.test(l) ? `<li><a href="${esc(l)}" target="_blank" rel="noopener noreferrer">${esc(l)}</a></li>` : "").join("");
   return `<article class="post${u.id === FOCUS ? " focus" : ""}" id="p-${esc(u.id)}">
-    <div class="phead"><span><b>${esc(u.name)}</b> · ${esc(when(u.submitted))}${u.edited ? " · edited" : ""}</span><span>Happened ${esc(dayText(u.date))}</span></div>
+    <div class="phead"><span><b>${esc(u.name)}</b> · ${esc(when(u.submitted))}${u.edited ? " · edited" : ""}</span><span class="pright"><span>Happened ${esc(dayText(u.date))}</span>${menu(u)}</span></div>
     <h2>${esc(u.headline)}</h2>
     <div class="tags">${tags.join("")}</div>
     ${u.text ? `<p class="txt">${esc(u.text)}</p>` : ""}
@@ -331,8 +342,15 @@ function loadThumbs(upId) {
 }
 
 $("list").addEventListener("click", async e => {
-  const t = e.target.closest("[data-toggle],[data-file],[data-edit],[data-del],[data-like],[data-copy],[data-delc]");
+  const t = e.target.closest("[data-menu],[data-toggle],[data-file],[data-edit],[data-del],[data-like],[data-copy],[data-delc]");
   if (!t) return;
+  if (t.dataset.menu) {
+    const m = t.nextElementSibling, open = m.hidden;
+    closeMenus(m); m.hidden = !open; t.setAttribute("aria-expanded", String(open));
+    if (open) m.querySelector("button")?.focus();
+    return;
+  }
+  closeMenus();
   if (t.dataset.like) {
     const u = ALL.find(x => x.id === t.dataset.like); if (!u) return;
     t.disabled = true;
@@ -347,7 +365,7 @@ $("list").addEventListener("click", async e => {
     return;
   }
   if (t.dataset.delc) {
-    if (!confirm("Delete this comment?")) return;
+    if (!confirm("Delete this comment? This can't be undone.")) return;
     const r = await api("delComment", { commentId: t.dataset.delc });
     if (!r.ok) { alert(ERR[r.error] || ERR.server); return; }
     const u = ALL.find(x => x.id === r.id); if (u) { Object.assign(u, { likes: r.likes, liked: r.liked, comments: r.comments }); redraw(u.id); }
@@ -384,7 +402,7 @@ function showImage(f) {
   $("vclose").onclick = closeLayer; $("vclose").focus();
 }
 function closeLayer() { $("layer").innerHTML = ""; }
-document.addEventListener("keydown", e => { if (e.key === "Escape") closeLayer(); });
+document.addEventListener("keydown", e => { if (e.key === "Escape") { closeLayer(); closeMenus(); } });
 
 $("list").addEventListener("submit", async e => {
   const f = e.target.closest("[data-cform]"); if (!f) return;
