@@ -43,6 +43,9 @@ const MAX_COMMENT = 1000;
 // Hub announcements from leads show on the feed but live in their own tab, so the Summary tab never counts them.
 const ANN_COLS = ['ID', 'Posted', 'Email', 'Name', 'Text', 'Last edited'];
 const MAX_ANN = 5000;
+// Hub resources: useful links grouped by project or theme. Every member sees them; only leads add, change or delete them.
+// They live in the Resources tab of this Sheet, one link per row, so a lead can also edit them there directly.
+const RES_COLS = ['ID', 'Group', 'Title', 'Link', 'Note', 'Added by', 'Updated'];
 const MEMBER_SOURCE_NAME = 'Member Info GSB2 Shapers';   // filled in once from this sheet, if found
 
 /** Creates the Sheet and the files folder. Safe to run again: it reuses what it made. */
@@ -194,6 +197,7 @@ function doPost(e) {
         start: start_, me: me_, list: list_, add: add_, edit: edit_, remove: remove_,
         upload: upload_, file: file_, removeFile: removeFile_,
         like: like_, comment: comment_, delComment: delComment_, announce: announce_,
+        resources: resources_, resource: resource_, delResource: delResource_,
       }[d.action];
       result = run ? run(me, d) : { ok: false, error: 'bad_request' };
     }
@@ -545,6 +549,58 @@ function announce_(me, d) {
   } finally { lock.releaseLock(); }
 }
 
+// ---------------------------------------------------------------- resources
+
+const noFormula_ = v => /^[=+\-@]/.test(v) ? "'" + v : v;
+
+/** Who you are and every link on the Resources tab. */
+function resources_(me) {
+  const sh = ss_().getSheetByName('Resources');
+  const items = (sh ? tabRows_(sh, RES_COLS.length) : []).filter(r => String(r[0]).trim() && String(r[3]).trim()).map(r => ({
+    id: String(r[0]), group: String(r[1] || '').trim() || 'General', title: String(r[2] || '').trim() || String(r[3]).trim(),
+    url: String(r[3]).trim(), note: String(r[4] || ''), by: String(r[5] || ''), updated: iso_(r[6]),
+  })).filter(x => /^https?:\/\//i.test(x.url));
+  return { ok: true, email: me.email, name: me.name, role: me.role, canEdit: me.role === 'Lead', items };
+}
+
+/** Adds a link, or changes one when d.id is given. Leads only. */
+function resource_(me, d) {
+  if (me.role !== 'Lead') return { ok: false, error: 'leads_only_res' };
+  const group = String(d.group || '').trim().slice(0, 80);
+  const title = String(d.title || '').trim().slice(0, 150);
+  const url = String(d.url || '').trim().slice(0, 1000);
+  const note = String(d.note || '').trim().slice(0, 500);
+  if (!group || !title || !url) return { ok: false, error: 'res_fields' };
+  if (!/^https?:\/\/[^\s]+$/i.test(url)) return { ok: false, error: 'res_link' };
+  const row = [noFormula_(group), noFormula_(title), url, noFormula_(note), me.name || me.email, new Date()];
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = tab_(ss_(), 'Resources', RES_COLS);
+    if (d.id) {
+      const rows = tabRows_(sh, 1), i = rows.findIndex(r => String(r[0]) === String(d.id));
+      if (i < 0) return { ok: false, error: 'gone' };
+      sh.getRange(i + 2, 2, 1, row.length).setValues([row]);
+      return { ok: true, id: String(d.id) };
+    }
+    const id = Utilities.getUuid().slice(0, 8);
+    sh.appendRow([id].concat(row));
+    return { ok: true, id };
+  } finally { lock.releaseLock(); }
+}
+
+/** Deletes a link. Leads only. */
+function delResource_(me, d) {
+  if (me.role !== 'Lead') return { ok: false, error: 'leads_only_res' };
+  const lock = LockService.getScriptLock(); lock.waitLock(20000);
+  try {
+    const sh = ss_().getSheetByName('Resources');
+    const rows = sh ? tabRows_(sh, 1) : [], i = rows.findIndex(r => String(r[0]) === String(d.id));
+    if (i < 0) return { ok: false, error: 'gone' };
+    sh.deleteRow(i + 2);
+    return { ok: true };
+  } finally { lock.releaseLock(); }
+}
+
 /** Removes an update. Its files go to the hub account's Drive trash, where they can be restored for 30 days. */
 function remove_(me, d) {
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
@@ -660,6 +716,13 @@ function selfTest() {
   log('like announcement', like_(me, { id: ann.id }));
   log('remove announcement', remove_(me, { id: ann.id }));
   if (socialOf_(me, ss_(), ann.id).likes.length) throw new Error('removing the announcement left a like behind');
+  const res = log('add resource', resource_(me, { group: 'Self test', title: '=TEST link', url: 'https://example.com', note: 'removed automatically' }));
+  log('edit resource', resource_(me, { id: res.id, group: 'Self test', title: '=TEST link', url: 'https://example.org', note: 'edited' }));
+  const rl = log('resources', resources_(me)).items.find(x => x.id === res.id);
+  if (!rl || rl.url !== 'https://example.org' || rl.title !== '=TEST link') throw new Error('resources did not show the edited test link');
+  if (resource_(Object.assign({}, me, { role: 'Member' }), { group: 'x', title: 'x', url: 'https://example.com' }).ok) throw new Error('a member could add a link');
+  log('delete resource', delResource_(me, { id: res.id }));
+  if (resources_(me).items.some(x => x.id === res.id)) throw new Error('delete left the test link behind');
   log('me', me_(me));
   Logger.log('All good. The test update and its folder are gone (the folder is in the hub Drive trash).');
 }
