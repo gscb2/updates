@@ -5,6 +5,14 @@ const MODE = window.HUB_MODE === "feed" ? "feed" : "updates";
 const FEED_URL = location.origin + "/";
 const UPDATES_URL = location.origin + "/updates/";
 const $ = id => document.getElementById(id);
+// Shared bar linking the three hub pages. The calendar page has the same bar, in the same order.
+(() => {
+  const w = document.querySelector("main.wrap"); if (!w || document.querySelector(".hubnav")) return;
+  const n = document.createElement("nav"); n.className = "hubnav"; n.setAttribute("aria-label", "Hub pages");
+  n.innerHTML = [["Feed", "/", "feed"], ["Updates", "/updates/", "updates"], ["Calendar", "/calendar/", "calendar"]]
+    .map(([t, h, k]) => `<a href="${h}"${k === MODE ? ' aria-current="page"' : ""}>${t}</a>`).join("");
+  w.prepend(n);
+})();
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pad = n => String(n).padStart(2, "0");
 const MON = ["January","February","March","April","May","June","July","August","September","October","November","December"];
@@ -59,8 +67,18 @@ async function api(action, data = {}) {
 }
 
 // ---------- sign-in
+// What the page last got from the hub, kept for this browser tab only, so moving between the feed
+// and the updates page shows everything at once while a fresh copy loads quietly behind it.
+const CACHE = "hubCache";
+function saveCache() {
+  try { sessionStorage.setItem(CACHE, JSON.stringify({ t: token.slice(-24), me: ME, updates: ALL })); } catch (e) { /* too big for the tab's storage: skip */ }
+}
+function readCache() {
+  try { const c = JSON.parse(sessionStorage.getItem(CACHE) || "null"); return c && c.t === token.slice(-24) && c.me ? c : null; } catch (e) { return null; }
+}
+
 function signedOut(r) {
-  token = ""; sessionStorage.removeItem("hubToken"); ME = null;
+  token = ""; sessionStorage.removeItem("hubToken"); sessionStorage.removeItem(CACHE); ME = null;
   $("app").hidden = true; $("gate").hidden = false; closeLayer();
   if (r && r.error === "not_member") {
     $("gatemsg").textContent = `${r.email || "That account"} isn't on the hub member list yet.`;
@@ -89,27 +107,47 @@ async function start() {
   // Show the page straight away; the hub's check and the updates arrive in one call.
   const guess = tokenName();
   $("gate").hidden = true; $("app").hidden = false;
-  $("whoami").textContent = guess || "Signing in...";
-  $("list").innerHTML = '<p class="empty">Checking the member list and loading updates...</p>';
+  const cached = readCache();
+  if (cached) {
+    ME = cached.me; ALL = cached.updates || [];
+    $("whoami").textContent = ME.name || ME.email;
+    render(); afterStart();
+  } else {
+    $("whoami").textContent = guess || "Signing in...";
+    $("list").innerHTML = '<p class="empty">Checking the member list and loading updates...</p>';
+  }
   let r = await api("start");
   if (!r.ok && r.error === "bad_request") {            // older script version without "start"
     const me = await api("me");
     r = me.ok ? Object.assign(me, { updates: (await api("list")).updates || [] }) : me;
   }
   if (!r.ok) {
+    if (cached && (r.error === "network" || r.error === "server")) return;   // keep showing the saved copy
     if (r.error !== "signin" && r.error !== "not_member") {
       $("app").hidden = true; $("gate").hidden = false;
       $("gatesmall").textContent = ERR[r.error] || ERR.server;
     }
     return;
   }
-  ME = r;
+  const updates = r.updates || [];
+  delete r.updates;
+  const same = cached && JSON.stringify(cached.updates) === JSON.stringify(updates) && JSON.stringify(cached.me) === JSON.stringify(r);
+  ME = r; ALL = updates; saveCache();
   $("whoami").textContent = r.name || r.email;
-  if (MODE === "feed" && r.role === "Lead" && !$("annbtn")) {
+  if (cached) { if (!same) quietRender(); addAnnBtn(); return; }
+  render(); afterStart();
+}
+
+function addAnnBtn() {
+  if (MODE === "feed" && ME && ME.role === "Lead" && !$("annbtn")) {
     const b = document.createElement("button"); b.className = "btn"; b.id = "annbtn"; b.textContent = "+ Announcement";
     b.onclick = () => openAnn(null); $("addbtn").after(b);
   }
-  ALL = r.updates || []; render();
+}
+
+// Runs once the page has something to show: opens a form the link asked for, and points to a just-added post.
+function afterStart() {
+  addAnnBtn();
   if (ASK === "add") openForm(null);
   else if (ASK && ASK.startsWith("edit=")) { const u = ALL.find(x => x.id === ASK.slice(5)); if (u && u.canEdit) openForm(u); }
   const fresh = MODE === "feed" && sessionStorage.getItem("hubNew");
@@ -120,11 +158,23 @@ async function start() {
   }
 }
 
+// Gets the latest updates without clearing the page, then redraws only if something changed.
 async function load() {
-  $("list").innerHTML = '<p class="empty">Loading updates...</p>';
   const r = await api("list");
-  if (!r.ok) { $("list").innerHTML = `<p class="empty">${esc(ERR[r.error] || ERR.server)}</p>`; return; }
-  ALL = r.updates; render();
+  if (!r.ok) { if (!ALL.length) $("list").innerHTML = `<p class="empty">${esc(ERR[r.error] || ERR.server)}</p>`; return; }
+  const changed = JSON.stringify(r.updates) !== JSON.stringify(ALL);
+  ALL = r.updates; saveCache();
+  if (changed) quietRender();
+}
+
+// Redraws the list but keeps half-written comments and the scroll position.
+function quietRender() {
+  const drafts = {};
+  document.querySelectorAll("[data-cform] textarea").forEach(t => { if (t.value) drafts[t.closest("[data-cform]").dataset.cform] = t.value; });
+  const y = window.scrollY;
+  render();
+  Object.entries(drafts).forEach(([id, v]) => { const t = document.querySelector(`[data-cform="${CSS.escape(id)}"] textarea`); if (t) t.value = v; });
+  window.scrollTo(0, y);
 }
 
 function initGoogle() {
@@ -309,6 +359,7 @@ function watchPics(root = document) {
 }
 
 function redraw(id) {
+  saveCache();
   const u = ALL.find(x => x.id === id); if (!u) return;
   const el = $("p-" + id);
   if (el) {
@@ -375,15 +426,14 @@ $("list").addEventListener("click", async e => {
   if (t.dataset.edit) {
     const eu = ALL.find(u => u.id === t.dataset.edit);
     if (eu && isAnn(eu)) { openAnn(eu); return; }
-    if (MODE === "feed") { location.href = UPDATES_URL + "#edit=" + t.dataset.edit; return; }
-    openForm(ALL.find(u => u.id === t.dataset.edit)); return;
+    openForm(eu); return;
   }
   if (t.dataset.del) {
     const u = ALL.find(x => x.id === t.dataset.del);
     if (!u || !confirm(`Remove ${isAnn(u) ? "this announcement" : `"${u.headline}"`}${u.files.length ? " and its files" : ""}? This can't be undone from the page.`)) return;
     const r = await api("remove", { id: u.id });
     if (!r.ok) { alert(ERR[r.error] || ERR.server); return; }
-    ALL = ALL.filter(x => x.id !== u.id); openId = null; if (FOCUS === u.id) FOCUS = null; render(); return;
+    ALL = ALL.filter(x => x.id !== u.id); saveCache(); openId = null; if (FOCUS === u.id) FOCUS = null; quietRender(); return;
   }
   if (t.dataset.file) {
     const isImg = t.classList.contains("img") || !!t.dataset.pic;
@@ -539,11 +589,13 @@ function openForm(u) {
       if (!up.ok) failed.push(`${p.name} (${ERR[up.error] || ERR.server})`);
     }
     if (failed.length) alert(`Your update is saved, but these didn't upload: ${failed.join("; ")}. You can add them again from Edit.`);
-    if (ASK) { sessionStorage.setItem("hubNew", id); location.href = FEED_URL; return; }
-    openId = id;
+    msg("Saved. Updating the page...", "good");
     await load();
+    if (ASK) { sessionStorage.setItem("hubNew", id); location.href = FEED_URL; return; }
+    openId = id; FOCUS = null; quietRender();
     closeLayer();
-    (document.getElementById("p-" + id) || document.getElementById("u-" + id))?.scrollIntoView({ behavior: "smooth", block: "center" });
+    const el = document.getElementById("p-" + id) || document.getElementById("u-" + id);
+    if (el) { el.scrollIntoView({ behavior: "smooth", block: "center" }); el.classList.add("focus"); setTimeout(() => el.classList.remove("focus"), 4000); }
   };
 }
 // ---------- hub announcements (leads post them from the feed)
@@ -576,7 +628,7 @@ function openAnn(u) {
     if (el) { el.classList.add("focus"); el.scrollIntoView({ behavior: "smooth", block: "center" }); setTimeout(() => el.classList.remove("focus"), 4000); }
   };
 }
-$("addbtn").onclick = () => { if (MODE === "feed") location.href = UPDATES_URL + "#add"; else if (ME) openForm(null); };
+$("addbtn").onclick = () => { if (ME) openForm(null); };
 
 initGoogle();
 }
