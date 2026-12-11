@@ -35,7 +35,7 @@ const TYPES = ['Milestone', 'Event held', 'Partnership', 'Media or recognition',
 const UPDATE_COLS = ['ID', 'Submitted', 'Email', 'Name', 'Project', 'Date', 'Month', 'Type', 'Headline',
   'What happened', 'People reached', 'Volunteer hours', 'Links', 'Files folder', 'Files', 'Last edited'];
 const C = {}; UPDATE_COLS.forEach((h, i) => { C[h] = i; });
-const MEMBER_COLS = ['Email', 'Name', 'Hub role', 'Access', 'Status', 'Notes'];
+const MEMBER_COLS = ['Email', 'Name', 'Hub role', 'Access', 'Status', 'Notes', 'Leads projects'];
 // Likes and comments live in their own tabs of the updates Sheet, made the first time they are needed.
 const LIKE_COLS = ['Update ID', 'Email', 'Name', 'Liked at'];
 const COMMENT_COLS = ['Comment ID', 'Update ID', 'Email', 'Name', 'Comment', 'Posted at'];
@@ -125,7 +125,7 @@ function setupMembers() {
     sh.getRange(1, 1, 1, MEMBER_COLS.length).setValues([MEMBER_COLS]).setFontWeight('bold');
     sh.setFrozenRows(1);
 
-    const rows = [[Session.getEffectiveUser().getEmail(), 'Hub account', '', 'Lead', 'Active', 'Shared hub login']];
+    const rows = [[Session.getEffectiveUser().getEmail(), 'Hub account', '', 'Lead', 'Active', 'Shared hub login', '']];
     const seen = { [normEmail_(rows[0][0])]: true };
     const src = newestSheetNamed_(MEMBER_SOURCE_NAME);
     if (src) {
@@ -138,7 +138,7 @@ function setupMembers() {
           const email = String(r[ce] || '').trim();
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || seen[normEmail_(email)]) return;
           seen[normEmail_(email)] = true;
-          rows.push([email, cn >= 0 ? String(r[cn] || '').trim() : '', cr >= 0 ? String(r[cr] || '').trim() : '', 'Member', 'Active', '']);
+          rows.push([email, cn >= 0 ? String(r[cn] || '').trim() : '', cr >= 0 ? String(r[cr] || '').trim() : '', 'Member', 'Active', '', '']);
         });
       }
       Logger.log('Filled the member sheet from "' + src.getName() + '": ' + (rows.length - 1) + ' people.');
@@ -151,16 +151,7 @@ function setupMembers() {
     sh.setColumnWidth(1, 260); sh.setColumnWidth(2, 200); sh.setColumnWidth(6, 260);
 
     const about = ms.insertSheet('Read me');
-    about.getRange(1, 1, 8, 1).setValues([
-      ['GSB2 Hub Members: the one list of who is in the Global Shapers Bengaluru II hub. Hub tools read it; keep it up to date here.'],
-      ['Email: the Google account each person signs in with. One row per person.'],
-      ['Name: how their name should show in hub tools.'],
-      ['Hub role: their hub position, if any (for example Curator, Impact Officer). Information only.'],
-      ['Access: Member or Lead. In hub tools a Lead can manage everyone\'s entries (for example edit or remove any update on the hub updates page).'],
-      ['Status: Active or Inactive. Only Active people can sign in to hub tools; a blank Status counts as Inactive. Change to Inactive when someone leaves or takes a break, instead of deleting the row.'],
-      ['Notes: anything else. Do not add phone numbers, birthdays or other personal details here.'],
-      ['Keep this sheet private to the hub account. Tools read it from inside the hub account, so it never needs sharing.'],
-    ]).setWrap(true);
+    about.getRange(1, 1, README_LINES.length, 1).setValues(README_LINES.map(l => [l])).setWrap(true);
     about.setColumnWidth(1, 900);
     ms.setActiveSheet(sh);
   }
@@ -169,8 +160,40 @@ function setupMembers() {
   const old = ss_().getSheetByName('Members');
   if (old && old.getLastRow() <= 2) ss_().deleteSheet(old);
 
-  CacheService.getScriptCache().remove('members');
+  CacheService.getScriptCache().remove(MEMBERS_CACHE);
   return ms;
+}
+
+const README_LINES = [
+  'GSB2 Hub Members: the one list of who is in the Global Shapers Bengaluru II hub. Hub tools read it; keep it up to date here.',
+  'Email: the Google account each person signs in with. One row per person.',
+  'Name: how their name should show in hub tools.',
+  'Hub role: their hub position, if any (for example Curator, Impact Officer). Information only.',
+  'Access: Member or Lead. In hub tools a Lead can manage everyone\'s entries (for example edit or remove any update on the hub updates page).',
+  'Status: Active or Inactive. Only Active people can sign in to hub tools; a blank Status counts as Inactive. Change to Inactive when someone leaves or takes a break, instead of deleting the row.',
+  'Leads projects: the projects this person leads, separated by commas (for example Systems & Policy). On the Resources page they can add, edit and delete links in those projects only. Hub leads (Access: Lead) can do it everywhere and need nothing here. Use the project name as it shows on the Resources page.',
+  'Notes: anything else. Do not add phone numbers, birthdays or other personal details here.',
+  'Keep this sheet private to the hub account. Tools read it from inside the hub account, so it never needs sharing.',
+];
+
+/**
+ * Adds the "Leads projects" column to the member sheet (and its line on the Read me tab) if it is not there yet.
+ * Safe to run again. Hub tools read columns by their header, so the column can sit anywhere.
+ */
+function addLeadsProjectsColumn() {
+  const book = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('MEMBERS_SHEET_ID'));
+  const sh = book.getSheetByName('Members') || book.getSheets()[0];
+  const head = sh.getRange(1, 1, 1, sh.getLastColumn()).getValues()[0].map(c => String(c).trim().toLowerCase());
+  if (head.indexOf('leads projects') < 0) {
+    sh.getRange(1, sh.getLastColumn() + 1).setValue('Leads projects').setFontWeight('bold');
+    sh.setColumnWidth(sh.getLastColumn(), 220);
+  }
+  const about = book.getSheetByName('Read me');
+  if (about) {
+    const have = about.getRange(1, 1, Math.max(1, about.getLastRow()), 1).getValues().some(r => /^Leads projects:/.test(String(r[0])));
+    if (!have) about.getRange(about.getLastRow() + 1, 1).setValue(README_LINES.find(l => /^Leads projects:/.test(l))).setWrap(true);
+  }
+  CacheService.getScriptCache().remove(MEMBERS_CACHE);
 }
 
 function newestSheetNamed_(name) {
@@ -249,12 +272,14 @@ function auth_(token) {
   let m = members_()[normEmail_(who.email)];
   if (!m) m = members_(true)[normEmail_(who.email)];
   if (!m) return { ok: false, error: 'not_member', email: who.email };
-  return { ok: true, email: who.email, name: m.name || who.gname, role: m.role };
+  return { ok: true, email: who.email, name: m.name || who.gname, role: m.role, leads: m.leads || [] };
 }
+
+const MEMBERS_CACHE = 'members2';   // renamed when "Leads projects" was added, so no old copy without it is used
 
 function members_(fresh) {
   const cache = CacheService.getScriptCache();
-  const hit = !fresh && cache.get('members');
+  const hit = !fresh && cache.get(MEMBERS_CACHE);
   if (hit) return JSON.parse(hit);
   const id = PropertiesService.getScriptProperties().getProperty('MEMBERS_SHEET_ID');
   const out = {};
@@ -262,15 +287,16 @@ function members_(fresh) {
     const book = SpreadsheetApp.openById(id);
     const data = (book.getSheetByName('Members') || book.getSheets()[0]).getDataRange().getValues();
     const head = (data[0] || []).map(c => String(c).trim().toLowerCase());
-    const ce = head.indexOf('email'), cn = head.indexOf('name'), ca = head.indexOf('access'), cs = head.indexOf('status');
+    const ce = head.indexOf('email'), cn = head.indexOf('name'), ca = head.indexOf('access'), cs = head.indexOf('status'), cl = head.indexOf('leads projects');
     data.slice(1).forEach(r => {
       const email = normEmail_(r[ce]);
       const status = cs >= 0 ? String(r[cs] || '').trim() : '';
       if (!email.includes('@') || !/^active$/i.test(status)) return; // only Active gets in; blank counts as Inactive
-      out[email] = { name: cn >= 0 ? String(r[cn] || '').trim() : '', role: ca >= 0 && /lead/i.test(r[ca]) ? 'Lead' : 'Member' };
+      out[email] = { name: cn >= 0 ? String(r[cn] || '').trim() : '', role: ca >= 0 && /lead/i.test(r[ca]) ? 'Lead' : 'Member',
+        leads: cl >= 0 ? String(r[cl] || '').split(/[,;\n]/).map(p => p.trim()).filter(Boolean) : [] };
     });
   }
-  cache.put('members', JSON.stringify(out), 600);   // a new member gets in at once; a removed one within 10 minutes
+  cache.put(MEMBERS_CACHE, JSON.stringify(out), 600);   // a new member gets in at once; a removed one within 10 minutes
   return out;
 }
 
@@ -553,6 +579,16 @@ function announce_(me, d) {
 
 const noFormula_ = v => /^[=+\-@]/.test(v) ? "'" + v : v;
 
+// Project names match whatever the case, spaces or punctuation, and "&" matches "and": "Jeevika Link" is "JeevikaLink".
+const projKey_ = s => String(s || '').toLowerCase().replace(/&/g, 'and').replace(/[^a-z0-9]/g, '');
+/** The project, as written in the member sheet, that a non-lead leads and that matches group; '' if none. Hub leads get group back. */
+function myProject_(me, group) {
+  if (me.role === 'Lead') return group || 'General';
+  const k = projKey_(group);
+  return (k && (me.leads || []).find(p => projKey_(p) === k)) || '';
+}
+const canAddLinks_ = me => me.role === 'Lead' || (me.leads || []).length > 0;
+
 /** Who you are and every link on the Resources tab. */
 function resources_(me) {
   const sh = ss_().getSheetByName('Resources');
@@ -560,18 +596,21 @@ function resources_(me) {
     id: String(r[0]), group: String(r[1] || '').trim() || 'General', title: String(r[2] || '').trim() || String(r[3]).trim(),
     url: String(r[3]).trim(), note: String(r[4] || ''), by: String(r[5] || ''), updated: iso_(r[6]),
   })).filter(x => /^https?:\/\//i.test(x.url));
-  return { ok: true, email: me.email, name: me.name, role: me.role, canEdit: me.role === 'Lead', items };
+  return { ok: true, email: me.email, name: me.name, role: me.role, canEdit: canAddLinks_(me),
+    myGroups: me.role === 'Lead' ? null : (me.leads || []), items };
 }
 
-/** Adds a link, or changes one when d.id is given. Leads only. */
+/** Adds a link, or changes one when d.id is given. Hub leads anywhere; a project lead only in their own projects. */
 function resource_(me, d) {
-  if (me.role !== 'Lead') return { ok: false, error: 'leads_only_res' };
-  const group = String(d.group || '').trim().slice(0, 80);
+  if (!canAddLinks_(me)) return { ok: false, error: 'leads_only_res' };
+  let group = String(d.group || '').trim().slice(0, 80);
   const title = String(d.title || '').trim().slice(0, 150);
   const url = String(d.url || '').trim().slice(0, 1000);
   const note = String(d.note || '').trim().slice(0, 500);
   if (!group || !title || !url) return { ok: false, error: 'res_fields' };
   if (!/^https?:\/\/[^\s]+$/i.test(url)) return { ok: false, error: 'res_link' };
+  group = myProject_(me, group).slice(0, 80);
+  if (!group) return { ok: false, error: 'not_your_project' };
   const row = [noFormula_(group), noFormula_(title), url, noFormula_(note), me.name || me.email, new Date()];
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
@@ -579,6 +618,7 @@ function resource_(me, d) {
     if (d.id) {
       const rows = tabRows_(sh, 1), i = rows.findIndex(r => String(r[0]) === String(d.id));
       if (i < 0) return { ok: false, error: 'gone' };
+      if (!myProject_(me, String(sh.getRange(i + 2, 2).getValue()))) return { ok: false, error: 'not_your_project' };
       sh.getRange(i + 2, 2, 1, row.length).setValues([row]);
       return { ok: true, id: String(d.id) };
     }
@@ -588,14 +628,15 @@ function resource_(me, d) {
   } finally { lock.releaseLock(); }
 }
 
-/** Deletes a link. Leads only. */
+/** Deletes a link. Hub leads anywhere; a project lead only in their own projects. */
 function delResource_(me, d) {
-  if (me.role !== 'Lead') return { ok: false, error: 'leads_only_res' };
+  if (!canAddLinks_(me)) return { ok: false, error: 'leads_only_res' };
   const lock = LockService.getScriptLock(); lock.waitLock(20000);
   try {
     const sh = ss_().getSheetByName('Resources');
     const rows = sh ? tabRows_(sh, 1) : [], i = rows.findIndex(r => String(r[0]) === String(d.id));
     if (i < 0) return { ok: false, error: 'gone' };
+    if (!myProject_(me, String(sh.getRange(i + 2, 2).getValue()))) return { ok: false, error: 'not_your_project' };
     sh.deleteRow(i + 2);
     return { ok: true };
   } finally { lock.releaseLock(); }
@@ -721,6 +762,19 @@ function selfTest() {
   const rl = log('resources', resources_(me)).items.find(x => x.id === res.id);
   if (!rl || rl.url !== 'https://example.org' || rl.title !== '=TEST link') throw new Error('resources did not show the edited test link');
   if (resource_(Object.assign({}, me, { role: 'Member' }), { group: 'x', title: 'x', url: 'https://example.com' }).ok) throw new Error('a member could add a link');
+  // A project lead: only their own project, whatever case or spacing they type.
+  const pl = { ok: true, email: me.email, name: 'Self test project lead', role: 'Member', leads: ['Self test'] };
+  const plr = log('project lead adds', resource_(pl, { group: 'self  TEST', title: 'TEST project lead link', url: 'https://example.com' }));
+  const plItem = resources_(pl).items.find(x => x.id === plr.id);
+  if (!plItem || plItem.group !== 'Self test') throw new Error('the project lead link did not land under Self test');
+  if (!resources_(pl).canEdit) throw new Error('a project lead could not add links');
+  if (resource_(pl, { group: 'Other self test', title: 'x', url: 'https://example.com' }).ok) throw new Error('a project lead could add to another project');
+  const other = log('lead adds to another project', resource_(me, { group: 'Other self test', title: 'TEST other link', url: 'https://example.com' }));
+  if (resource_(pl, { id: other.id, group: 'Self test', title: 'x', url: 'https://example.com' }).ok) throw new Error('a project lead could edit a link in another project');
+  if (delResource_(pl, { id: other.id }).ok) throw new Error('a project lead could delete a link in another project');
+  log('project lead edits own', resource_(pl, { id: plr.id, group: 'Self test', title: 'TEST project lead link, edited', url: 'https://example.org' }));
+  log('project lead deletes own', delResource_(pl, { id: plr.id }));
+  log('delete other link', delResource_(me, { id: other.id }));
   log('delete resource', delResource_(me, { id: res.id }));
   if (resources_(me).items.some(x => x.id === res.id)) throw new Error('delete left the test link behind');
   log('me', me_(me));
