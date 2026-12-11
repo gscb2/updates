@@ -34,7 +34,7 @@ How it works:
 - **Updates:** one row per update. Columns: ID, Submitted, Email, Name, Project, Date, Month, Type, Headline, What happened, People reached, Volunteer hours, Links, Files folder, Files (a technical list the page uses; leave it alone), Last edited. Leads can fix typos straight in the Sheet. Don't change the ID or Files columns, or reorder columns.
 The member list is a separate Sheet, **GSB2 Hub Members**, so other hub tools can use the same list:
 
-- **Members tab:** Email, Name, Hub role, Access (Member or Lead), Status (Active, Alumni or Paused), Notes. Add a row to let someone in. Set Status to Alumni when someone leaves, rather than deleting the row. A person you add can sign in straight away; removing someone or setting them to Alumni takes effect within 10 minutes.
+- **Members tab:** Email, Name, Hub role, Access (Member or Lead), Status (Active or Inactive; a blank Status counts as Inactive), Notes. Add a row with Status Active to let someone in. Set Status to Inactive when someone leaves or takes a break, rather than deleting the row. A person you add can sign in straight away; removing someone or setting them to Inactive takes effect within 10 minutes.
 - **Read me tab:** what each column means, for anyone building another hub tool on it.
 - The script finds it through the script property MEMBERS_SHEET_ID. Keep it private to the hub account; tools read it from inside the account.
 - **Likes** and **Comments:** made automatically the first time someone likes or comments. One row per like or comment, with the update's ID. Removing an update removes its likes and comments too.
@@ -63,7 +63,7 @@ All of this is done signed in as the hub Google account.
 
 ## Everyday jobs
 
-- **Let someone in or take them off:** edit the GSB2 Hub Members sheet (Status Active to let in, Alumni or Paused to take off).
+- **Let someone in or take them off:** edit the GSB2 Hub Members sheet (Status Active to let in, Inactive to take off).
 - **Fix or remove an update:** on the page (its author or any Lead), or straight in the Sheet.
 - **Changed `Code.gs`:** paste it into the script project and save, then **Deploy > Manage deployments > pencil icon > Version: New version > Deploy**. This keeps the same Web app URL. Don't use New deployment for an update: that makes a new address and the page stops working until `config.js` is changed.
 - **Removed updates:** their files go to the hub account's Drive trash, where they can be restored for 30 days.
@@ -74,6 +74,6 @@ All of this is done signed in as the hub Google account.
 
 1. Change the hub Google account's password and recovery details to the new team's.
 2. Do the same for the hub GitHub account.
-3. Update the GSB2 Hub Members sheet: make the new curators Leads and set anyone who has left to Alumni.
+3. Update the GSB2 Hub Members sheet: make the new curators Leads and set anyone who has left to Inactive.
 
 Nothing else is tied to a person.
