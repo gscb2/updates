@@ -5,7 +5,7 @@
  * Every update goes into the private "GSB2 Hub Updates" Google Sheet, and every photo or file
  * goes into the private "GSB2 Hub Updates files" Drive folder. Both belong to the hub account.
  * The public web page holds no updates; it asks this script for them after a member signs in
- * with Google, and this script answers only people who are Active on the hub's member sheet.
+ * with Google, and this script answers only people marked Yes under Hub internal portal on the hub's member sheet.
  *
  * The member sheet, "GSB2 Hub Members", is its own private Sheet in the hub Drive so that any
  * hub tool can use it as the one list of who is in the hub. This script only reads it.
@@ -35,7 +35,7 @@ const TYPES = ['Milestone', 'Event held', 'Partnership', 'Media or recognition',
 const UPDATE_COLS = ['ID', 'Submitted', 'Email', 'Name', 'Project', 'Date', 'Month', 'Type', 'Headline',
   'What happened', 'People reached', 'Volunteer hours', 'Links', 'Files folder', 'Files', 'Last edited'];
 const C = {}; UPDATE_COLS.forEach((h, i) => { C[h] = i; });
-const MEMBER_COLS = ['Email', 'Name', 'Hub role', 'Access', 'Status', 'Notes', 'Leads projects'];
+const MEMBER_COLS = ['Email', 'Name', 'Hub role', 'Access', 'Hub Status', 'Hub internal portal', 'Notes', 'Leads projects'];
 // Likes and comments live in their own tabs of the updates Sheet, made the first time they are needed.
 const LIKE_COLS = ['Update ID', 'Email', 'Name', 'Liked at'];
 const COMMENT_COLS = ['Comment ID', 'Update ID', 'Email', 'Name', 'Comment', 'Posted at'];
@@ -125,7 +125,7 @@ function setupMembers() {
     sh.getRange(1, 1, 1, MEMBER_COLS.length).setValues([MEMBER_COLS]).setFontWeight('bold');
     sh.setFrozenRows(1);
 
-    const rows = [[Session.getEffectiveUser().getEmail(), 'Hub account', '', 'Lead', 'Active', 'Shared hub login', '']];
+    const rows = [[Session.getEffectiveUser().getEmail(), 'Hub account', '', 'Lead', '', 'Yes', 'Shared hub login', '']];
     const seen = { [normEmail_(rows[0][0])]: true };
     const src = newestSheetNamed_(MEMBER_SOURCE_NAME);
     if (src) {
@@ -138,7 +138,7 @@ function setupMembers() {
           const email = String(r[ce] || '').trim();
           if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || seen[normEmail_(email)]) return;
           seen[normEmail_(email)] = true;
-          rows.push([email, cn >= 0 ? String(r[cn] || '').trim() : '', cr >= 0 ? String(r[cr] || '').trim() : '', 'Member', 'Active', '', '']);
+          rows.push([email, cn >= 0 ? String(r[cn] || '').trim() : '', cr >= 0 ? String(r[cr] || '').trim() : '', 'Member', '', 'Yes', '', '']);
         });
       }
       Logger.log('Filled the member sheet from "' + src.getName() + '": ' + (rows.length - 1) + ' people.');
@@ -146,9 +146,9 @@ function setupMembers() {
     sh.getRange(2, 1, rows.length, MEMBER_COLS.length).setValues(rows);
     sh.getRange('D2:D').setDataValidation(SpreadsheetApp.newDataValidation()
       .requireValueInList(['Member', 'Lead'], true).setAllowInvalid(false).build());
-    sh.getRange('E2:E').setDataValidation(SpreadsheetApp.newDataValidation()
-      .requireValueInList(['Active', 'Inactive'], true).setAllowInvalid(false).build());
-    sh.setColumnWidth(1, 260); sh.setColumnWidth(2, 200); sh.setColumnWidth(6, 260);
+    sh.getRange('F2:F').setDataValidation(SpreadsheetApp.newDataValidation()
+      .requireValueInList(['Yes', 'No'], true).setAllowInvalid(false).build());
+    sh.setColumnWidth(1, 260); sh.setColumnWidth(2, 200); sh.setColumnWidth(7, 260);
 
     const about = ms.insertSheet('Read me');
     about.getRange(1, 1, README_LINES.length, 1).setValues(README_LINES.map(l => [l])).setWrap(true);
@@ -170,7 +170,8 @@ const README_LINES = [
   'Name: how their name should show in hub tools.',
   'Hub role: their hub position, if any (for example Curator, Impact Officer). Information only.',
   'Access: Member or Lead. In hub tools a Lead can manage everyone\'s entries (for example edit or remove any update on the hub updates page).',
-  'Status: Active or Inactive. Only Active people can sign in to hub tools; a blank Status counts as Inactive. Change to Inactive when someone leaves or takes a break, instead of deleting the row.',
+  'Hub Status: for the hub\'s own records. Hub tools do not read it.',
+  'Hub internal portal: Yes or No. Only people marked Yes can sign in to the hub pages (Home, Resources, Calendar) and hub tools; a blank counts as No. Change to No when someone leaves or takes a break, instead of deleting the row.',
   'Leads projects: the projects this person leads, separated by commas (for example Systems & Policy). On the Resources page they can add, edit and delete links in those projects only. Hub leads (Access: Lead) can do it everywhere and need nothing here. Use the project name as it shows on the Resources page.',
   'Notes: anything else. Do not add phone numbers, birthdays or other personal details here.',
   'Keep this sheet private to the hub account. Tools read it from inside the hub account, so it never needs sharing.',
@@ -194,6 +195,51 @@ function addLeadsProjectsColumn() {
     if (!have) about.getRange(about.getLastRow() + 1, 1).setValue(README_LINES.find(l => /^Leads projects:/.test(l))).setWrap(true);
   }
   CacheService.getScriptCache().remove(MEMBERS_CACHE);
+}
+
+/** The sign-in column: the first header with "portal" in it (for example "Hub internal portal"), or the old "Status". */
+function portalCol_(head) {
+  const i = head.findIndex(h => /portal/.test(h));
+  return i >= 0 ? i : head.indexOf('status');
+}
+
+/**
+ * Turns the member sheet's sign-in column into "Hub internal portal" with Yes/No: Active or Yes becomes Yes,
+ * everything else (blank included) becomes No, adds a Yes/No dropdown and updates the Read me tab. Safe to run again.
+ */
+function usePortalColumn() {
+  const book = SpreadsheetApp.openById(PropertiesService.getScriptProperties().getProperty('MEMBERS_SHEET_ID'));
+  const sh = book.getSheetByName('Members') || book.getSheets()[0];
+  const lastCol = sh.getLastColumn(), lastRow = sh.getLastRow();
+  const head = sh.getRange(1, 1, 1, lastCol).getValues()[0].map(c => String(c).trim().toLowerCase());
+  const ci = portalCol_(head), ce = head.indexOf('email');
+  if (ci < 0 || ce < 0) throw new Error('No sign-in column or Email column found');
+  sh.getRange(1, ci + 1).setValue('Hub internal portal').setFontWeight('bold');
+  const counts = { Yes: 0, No: 0 };
+  if (lastRow > 1) {
+    const vals = sh.getRange(2, 1, lastRow - 1, lastCol).getValues();
+    const out = vals.map(r => {
+      if (!String(r[ce] || '').trim()) return [r[ci]];               // leave empty rows alone
+      const v = /^(yes|y|active)$/i.test(String(r[ci] || '').trim()) ? 'Yes' : 'No';
+      counts[v]++; return [v];
+    });
+    const col = sh.getRange(2, ci + 1, lastRow - 1, 1);
+    col.clearDataValidations();
+    col.setValues(out);
+  }
+  sh.getRange(2, ci + 1, Math.max(1, sh.getMaxRows() - 1), 1).setDataValidation(SpreadsheetApp.newDataValidation()
+    .requireValueInList(['Yes', 'No'], true).setAllowInvalid(false).build());
+  const about = book.getSheetByName('Read me');
+  if (about) {
+    const n = Math.max(1, about.getLastRow());
+    const lines = about.getRange(1, 1, n, 1).getValues().map(r => String(r[0]));
+    const want = README_LINES.find(l => /^Hub internal portal:/.test(l)), hs = README_LINES.find(l => /^Hub Status:/.test(l));
+    const old = lines.findIndex(l => /^(Status|Hub internal portal):/.test(l));
+    if (old >= 0) about.getRange(old + 1, 1).setValue(want); else about.getRange(about.getLastRow() + 1, 1).setValue(want).setWrap(true);
+    if (!lines.some(l => /^Hub Status:/.test(l))) about.getRange(about.getLastRow() + 1, 1).setValue(hs).setWrap(true);
+  }
+  CacheService.getScriptCache().remove(MEMBERS_CACHE);
+  Logger.log('Hub internal portal: ' + JSON.stringify(counts));
 }
 
 function newestSheetNamed_(name) {
@@ -275,7 +321,7 @@ function auth_(token) {
   return { ok: true, email: who.email, name: m.name || who.gname, role: m.role, leads: m.leads || [] };
 }
 
-const MEMBERS_CACHE = 'members2';   // renamed when "Leads projects" was added, so no old copy without it is used
+const MEMBERS_CACHE = 'members3';   // renamed when sign-in moved to the "Hub internal portal" column, so no old copy is used
 
 function members_(fresh) {
   const cache = CacheService.getScriptCache();
@@ -287,11 +333,11 @@ function members_(fresh) {
     const book = SpreadsheetApp.openById(id);
     const data = (book.getSheetByName('Members') || book.getSheets()[0]).getDataRange().getValues();
     const head = (data[0] || []).map(c => String(c).trim().toLowerCase());
-    const ce = head.indexOf('email'), cn = head.indexOf('name'), ca = head.indexOf('access'), cs = head.indexOf('status'), cl = head.indexOf('leads projects');
+    const ce = head.indexOf('email'), cn = head.indexOf('name'), ca = head.indexOf('access'), cs = portalCol_(head), cl = head.indexOf('leads projects');
     data.slice(1).forEach(r => {
       const email = normEmail_(r[ce]);
       const status = cs >= 0 ? String(r[cs] || '').trim() : '';
-      if (!email.includes('@') || !/^active$/i.test(status)) return; // only Active gets in; blank counts as Inactive
+      if (!email.includes('@') || !/^(yes|y|active)$/i.test(status)) return; // only Yes gets in; blank counts as No ("Active" is the old wording)
       out[email] = { name: cn >= 0 ? String(r[cn] || '').trim() : '', role: ca >= 0 && /lead/i.test(r[ca]) ? 'Lead' : 'Member',
         leads: cl >= 0 ? String(r[cl] || '').split(/[,;\n]/).map(p => p.trim()).filter(Boolean) : [] };
     });
