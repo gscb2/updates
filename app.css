@@ -144,3 +144,11 @@ form.mf .hint{margin:0 0 12px;color:#555;font-size:14px}
 .hubnav a{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;color:var(--gsnavy);text-decoration:none;font-size:15px;font-weight:700;letter-spacing:.06em;border-bottom:3px solid transparent;margin-bottom:-1px}
 .hubnav a:hover{color:var(--gs)}
 .hubnav a[aria-current=page]{color:var(--gs);border-bottom-color:var(--gs)}
+.rgroup{margin:22px 0 0}
+.rgroup h2{font-size:20px;font-weight:600;color:#222;margin:0 0 6px;padding-bottom:4px;border-bottom:2px solid var(--line)}
+.rlist{list-style:none;margin:0;padding:0}
+.rlist li{display:flex;justify-content:space-between;gap:10px;align-items:flex-start;padding:10px 2px;border-bottom:1px solid #eee}
+.rmain{min-width:0;overflow-wrap:anywhere}
+.rmain a{font-weight:600}
+.rhost{font-size:13px;color:var(--mut);margin-left:4px}
+.rnote{margin:2px 0 0;font-size:15px;color:#444;white-space:pre-wrap}

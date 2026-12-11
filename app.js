@@ -11,7 +11,7 @@ const $ = id => document.getElementById(id);
 (() => {
   const m = document.querySelector("main.wrap"); if (!m || document.querySelector(".hubnav")) return;
   const n = document.createElement("nav"); n.className = "hubnav"; n.setAttribute("aria-label", "Hub pages");
-  n.innerHTML = '<div class="wrap">' + [["Home", "/", "feed"], ["Calendar", "/calendar/", "calendar"]]
+  n.innerHTML = '<div class="wrap">' + [["Home", "/", "feed"], ["Resources", "/resources/", "resources"], ["Calendar", "/calendar/", "calendar"]]
     .map(([t, h, k]) => `<a href="${h}"${k === MODE ? ' aria-current="page"' : ""}>${t}</a>`).join("") + "</div>";
   m.before(n);
 })();
