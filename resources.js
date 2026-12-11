@@ -1,5 +1,6 @@
 {
-// The hub's Resources page: links grouped by project or theme. Members who sign in see them; leads add, edit and delete them.
+// The hub's Resources page: links grouped by project or theme. Members who sign in see them. Hub leads add, edit and delete
+// them anywhere; a project lead (the "Leads projects" column of the member sheet) does so in their own projects only.
 // Sign-in works as on the home page and is shared with it in the same browser tab.
 const CFG = window.HUB_UPDATES || {};
 const $ = id => document.getElementById(id);
@@ -8,7 +9,8 @@ const ERR = {
   signin: "Your sign-in has run out. Please sign in again.",
   not_member: "That Google account isn't on the hub member list yet.",
   not_set_up: "The page isn't switched on yet. A hub lead needs to finish its setup.",
-  leads_only_res: "Only hub leads can add or change links.",
+  leads_only_res: "Only hub leads and project leads can add or change links.",
+  not_your_project: "You can add and change links only in the projects you lead.",
   res_fields: "Please fill in the group, the title and the link.",
   res_link: "The link should start with https:// and have no spaces.",
   gone: "That link isn't there any more. Refresh the page.",
@@ -66,7 +68,7 @@ async function start() {
     if (r.error !== "signin" && r.error !== "not_member") { $("list").innerHTML = `<p class="empty">${esc(ERR[r.error] || ERR.server)}</p>`; }
     return;
   }
-  const same = cached && JSON.stringify(cached.items) === JSON.stringify(r.items) && cached.me.role === r.role;
+  const same = cached && JSON.stringify(cached.items) === JSON.stringify(r.items) && JSON.stringify(cached.me.myGroups) === JSON.stringify(r.myGroups) && cached.me.canEdit === r.canEdit;
   ITEMS = r.items || []; delete r.items; ME = r; saveCache();
   if (!same) render();
 }
@@ -76,6 +78,10 @@ async function reload() {
   if (r.ok) { ITEMS = r.items || []; delete r.items; ME = r; saveCache(); render(); }
 }
 
+// Same matching as the hub script: case, spaces and punctuation don't matter, and "&" is "and".
+const projKey = s => String(s || "").toLowerCase().replace(/&/g, "and").replace(/[^a-z0-9]/g, "");
+const canEditItem = x => !!ME.canEdit && (!ME.myGroups || ME.myGroups.some(g => projKey(g) === projKey(x.group)));
+
 const host = u => { try { return new URL(u).hostname.replace(/^www\./, ""); } catch (e) { return ""; } };
 
 function render() {
@@ -84,7 +90,7 @@ function render() {
   const q = $("q").value.trim().toLowerCase();
   const shown = ITEMS.filter(x => !q || [x.group, x.title, x.note, x.url].join(" ").toLowerCase().includes(q));
   if (!ITEMS.length) {
-    $("list").innerHTML = `<p class="empty">No links yet.${ME.canEdit ? " Press + Add a link to add the first one." : " Hub leads add them here."}</p>`;
+    $("list").innerHTML = `<p class="empty">No links yet.${ME.canEdit ? " Press + Add a link to add the first one." : " Hub leads and project leads add them here."}</p>`;
     return;
   }
   if (!shown.length) { $("list").innerHTML = '<p class="empty">No links match your search.</p>'; return; }
@@ -94,7 +100,7 @@ function render() {
     <section class="rgroup"><h2>${esc(g)}</h2><ul class="rlist">${groups[g].sort((a, b) => a.title.localeCompare(b.title)).map(x => `
       <li><div class="rmain"><a href="${esc(x.url)}" target="_blank" rel="noopener noreferrer">${esc(x.title)}</a> <span class="rhost">${esc(host(x.url))}</span>
         ${x.note ? `<p class="rnote">${esc(x.note)}</p>` : ""}</div>
-        ${ME.canEdit ? `<span class="pmenu"><button class="dots" data-menu aria-label="Options for ${esc(x.title)}">⋯</button><span class="mlist" hidden><button data-edit="${esc(x.id)}">Edit</button><button class="danger" data-del="${esc(x.id)}">Delete...</button></span></span>` : ""}
+        ${canEditItem(x) ? `<span class="pmenu"><button class="dots" data-menu aria-label="Options for ${esc(x.title)}">⋯</button><span class="mlist" hidden><button data-edit="${esc(x.id)}">Edit</button><button class="danger" data-del="${esc(x.id)}">Delete...</button></span></span>` : ""}
       </li>`).join("")}</ul></section>`).join("");
 }
 
@@ -108,8 +114,9 @@ function openForm(x) {
     <div class="mhead"><span id="mt">${x ? "Edit link" : "Add a link"}</span><button id="mx" aria-label="Close">×</button></div>
     <form class="mf" id="rf" novalidate>
       <label for="r-group">Project or theme</label>
-      <input id="r-group" list="r-groups" maxlength="80" value="${esc(x ? x.group : "")}" placeholder="For example: GBA project, or Onboarding">
-      <datalist id="r-groups">${groups.map(g => `<option value="${esc(g)}">`).join("")}</datalist>
+      ${ME.myGroups ? `<select id="r-group">${ME.myGroups.map(g => `<option${x && projKey(g) === projKey(x.group) ? " selected" : ""}>${esc(g)}</option>`).join("")}</select>`
+        : `<input id="r-group" list="r-groups" maxlength="80" value="${esc(x ? x.group : "")}" placeholder="For example: GBA project, or Onboarding">
+      <datalist id="r-groups">${groups.map(g => `<option value="${esc(g)}">`).join("")}</datalist>`}
       <label for="r-title">Title</label>
       <input id="r-title" maxlength="150" value="${esc(x ? x.title : "")}">
       <label for="r-url">Link</label>
@@ -131,6 +138,7 @@ function openForm(x) {
     $("rsave").disabled = true; m("Saving...");
     const r = await api("resource", x ? { ...d, id: x.id } : d);
     if (!r.ok) { $("rsave").disabled = false; m(ERR[r.error] || ERR.server, "bad"); return; }
+    if (ME.myGroups) d.group = ME.myGroups.find(g => projKey(g) === projKey(d.group)) || d.group;
     if (x) Object.assign(x, d); else ITEMS.push({ id: r.id, ...d, by: ME.name, updated: new Date().toISOString() });
     saveCache(); render(); closeLayer(); reload();
   };
@@ -140,7 +148,7 @@ document.addEventListener("click", async e => {
   const t = e.target.closest("button"); 
   if (!t || !t.closest("#list")) { if (!e.target.closest(".pmenu")) closeMenus(); return; }
   if (t.hasAttribute("data-menu")) { const l = t.nextElementSibling, open = l.hidden; closeMenus(); l.hidden = !open; return; }
-  if (t.dataset.edit) { closeMenus(); const x = ITEMS.find(i => i.id === t.dataset.edit); if (x) openForm(x); return; }
+  if (t.dataset.edit) { closeMenus(); const x = ITEMS.find(i => i.id === t.dataset.edit); if (x && canEditItem(x)) openForm(x); return; }
   if (t.dataset.del) {
     closeMenus(); const x = ITEMS.find(i => i.id === t.dataset.del); if (!x) return;
     if (!confirm(`Delete the link "${x.title}"? This can't be undone.`)) return;
