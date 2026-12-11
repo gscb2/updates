@@ -1,17 +1,19 @@
 {
 const CFG = window.HUB_UPDATES || {};
 // The same code runs two pages: the feed at the site root, and the updates page at /updates/ where updates are added and edited.
-const MODE = window.HUB_MODE === "feed" ? "feed" : "updates";
+// One page now: the feed at the site root. The old /updates/ address forwards here, keeping its #add and #edit= links.
+const MODE = "feed";
+if (window.HUB_MODE !== "feed") location.replace(location.origin + "/" + location.hash);
 const FEED_URL = location.origin + "/";
 const UPDATES_URL = location.origin + "/updates/";
 const $ = id => document.getElementById(id);
-// Shared bar linking the three hub pages. The calendar page has the same bar, in the same order.
+// Shared bar linking the three hub pages. The calendar page has the same bar, in the same order and style.
 (() => {
-  const w = document.querySelector("main.wrap"); if (!w || document.querySelector(".hubnav")) return;
+  const m = document.querySelector("main.wrap"); if (!m || document.querySelector(".hubnav")) return;
   const n = document.createElement("nav"); n.className = "hubnav"; n.setAttribute("aria-label", "Hub pages");
-  n.innerHTML = [["Feed", "/", "feed"], ["Updates", "/updates/", "updates"], ["Calendar", "/calendar/", "calendar"]]
-    .map(([t, h, k]) => `<a href="${h}"${k === MODE ? ' aria-current="page"' : ""}>${t}</a>`).join("");
-  w.prepend(n);
+  n.innerHTML = '<div class="wrap">' + [["Home", "/", "feed"], ["Calendar", "/calendar/", "calendar"]]
+    .map(([t, h, k]) => `<a href="${h}"${k === MODE ? ' aria-current="page"' : ""}>${t}</a>`).join("") + "</div>";
+  m.before(n);
 })();
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const pad = n => String(n).padStart(2, "0");
@@ -42,13 +44,12 @@ const ERR = {
 const isAnn = u => u.kind === "announcement";
 
 let token = sessionStorage.getItem("hubToken") || "";
-let ME = null, ALL = [], openId = null, VIEW = MODE === "feed" ? "feed" : "month", FOCUS = null;
+let ME = null, ALL = [], openId = null, VIEW = "feed", FOCUS = null;
 const linkId = () => (location.hash.match(/^#u=([\w-]{1,20})$/) || [])[1] || null;
 // Share links open on the feed. An old link to /updates/#u=... is sent there too.
-if (MODE === "updates" && linkId()) location.replace(FEED_URL + location.hash);
-FOCUS = MODE === "feed" ? linkId() : null;
+FOCUS = linkId();
 // On the updates page, #add opens the form and #edit=ID opens that update, as the feed's buttons ask.
-const ASK = MODE === "updates" ? ((location.hash.match(/^#(add|edit=[\w-]{1,20})$/) || [])[1] || null) : null;
+const ASK = (location.hash.match(/^#(add|edit=[\w-]{1,20})$/) || [])[1] || null;
 if (ASK) history.replaceState(null, "", location.pathname);
 const sel = { p: new Set(), t: new Set() };
 // The feed shows this many posts at first and adds as many again with each press of Show more.
@@ -208,17 +209,17 @@ function renderFilters() {
 
 function render() {
   renderFilters();
-  $("vfeed").setAttribute("aria-pressed", MODE === "feed"); $("vmonth").setAttribute("aria-pressed", MODE === "updates");
+  $("vfeed").setAttribute("aria-pressed", VIEW === "feed"); $("vmonth").setAttribute("aria-pressed", VIEW === "month");
   const focused = FOCUS && ALL.find(u => u.id === FOCUS);
   $("focusbar").innerHTML = FOCUS ? `<div class="focusbar"><span>${focused ? "Showing one shared update." : "That shared update isn't here any more."}</span><button class="linkbtn" id="showall">Show all updates</button></div>` : "";
   if (FOCUS) $("showall").onclick = () => { FOCUS = null; shown = PAGE; history.replaceState(null, "", location.pathname); render(); };
-  const list = FOCUS ? (focused ? [focused] : []) : ALL.filter(u => (MODE === "feed" || !isAnn(u)) && matches(u));
+  const list = FOCUS ? (focused ? [focused] : []) : ALL.filter(u => (VIEW === "feed" || !isAnn(u)) && matches(u));
   const ups = list.filter(u => !isAnn(u));
   const sum = k => ups.reduce((a, u) => a + (Number(u[k]) || 0), 0);
   $("stats").innerHTML = [[ups.length, ups.length === 1 ? "Update" : "Updates"], [new Set(ups.map(u => u.project)).size, "Projects"],
     [nfmt(sum("reached")), "People reached"], [nfmt(sum("hours")), "Volunteer hours"]].map(([b, s]) => `<div><b>${esc(b)}</b><span>${s}</span></div>`).join("");
   if (!list.length) { $("list").innerHTML = FOCUS ? "" : `<p class="empty">${ALL.some(u => !isAnn(u)) ? "No updates match. Try clearing the filters." : "No updates yet. Be the first: press + Add an update."}</p>`; return; }
-  if (MODE === "feed") {
+  if (VIEW === "feed") {
     const feed = list.slice().sort((a, b) => (b.submitted || b.date).localeCompare(a.submitted || a.date));
     const n = FOCUS ? feed.length : Math.min(shown, feed.length);
     $("list").innerHTML = feed.slice(0, n).map(post).join("") + moreBtn(feed.length - n);
@@ -468,8 +469,8 @@ $("list").addEventListener("submit", async e => {
 $("list").addEventListener("keydown", e => {
   if (e.key === "Enter" && (e.ctrlKey || e.metaKey) && e.target.closest(".cform")) e.target.closest("form").requestSubmit();
 });
-$("vfeed").onclick = () => { if (MODE === "feed") render(); else location.href = FEED_URL; };
-$("vmonth").onclick = () => { if (MODE === "updates") render(); else location.href = UPDATES_URL; };
+$("vfeed").onclick = () => { VIEW = "feed"; shown = PAGE; render(); };
+$("vmonth").onclick = () => { VIEW = "month"; render(); };
 window.addEventListener("hashchange", () => { FOCUS = linkId(); if (ME) render(); });
 
 $("fbtn").onclick = () => { const p = $("fpanel"); p.hidden = !p.hidden; $("fbtn").setAttribute("aria-expanded", !p.hidden); };
@@ -536,7 +537,7 @@ function openForm(u) {
     </form>
   </div>`;
   const msg = (t, k) => { $("msg").textContent = t; $("msg").className = "msg" + (k ? " " + k : ""); };
-  const close = () => { closeLayer(); if (ASK) location.href = FEED_URL; };
+  const close = () => closeLayer();
   $("mx").onclick = close; $("scrim").onclick = close;
   $("f-head").focus();
   let left = room;
@@ -591,7 +592,6 @@ function openForm(u) {
     if (failed.length) alert(`Your update is saved, but these didn't upload: ${failed.join("; ")}. You can add them again from Edit.`);
     msg("Saved. Updating the page...", "good");
     await load();
-    if (ASK) { sessionStorage.setItem("hubNew", id); location.href = FEED_URL; return; }
     openId = id; FOCUS = null; quietRender();
     closeLayer();
     const el = document.getElementById("p-" + id) || document.getElementById("u-" + id);

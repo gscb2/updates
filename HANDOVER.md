@@ -4,7 +4,7 @@ Two private pages where Global Shapers Bengaluru II members log what their proje
 with photos and files, so the yearly impact report can be pulled from one record:
 
 - **The feed**, https://gscb2.github.io/ : every update, newest first, with photos, likes and comments. It shows 20 posts at a time with a Show more button (the number is `PAGE` in `app.js`), and photos load only as they scroll into view.
-- **The updates page**, https://gscb2.github.io/updates/ : where updates are added and edited, and listed by month for the report.
+- **The old updates address**, https://gscb2.github.io/updates/ : now only forwards to the home page. Its repository still holds the page's code.
 
 Everything belongs to the hub's own Google account (`globalshapersblr2@gmail.com`) and the hub's
 GitHub account (`gscb2`), not to any one person. Whoever runs the hub next takes over those two
@@ -19,14 +19,14 @@ accounts and gets the whole thing.
 | **GSB2 Hub Updates files** Drive folder: photos and files, one folder per update | Google Drive | Hub Google account |
 | **GSB2 hub updates** script (`apps-script/Code.gs`): checks sign-ins and reads and writes the Sheet and folder | script.google.com | Hub Google account |
 | **GSB2 Hub Updates** Google sign-in key (Client ID) | Google Cloud console | Hub Google account |
-| **The updates page** (`index.html`, `app.js`, `app.css`, `config.js`) | GitHub Pages, repository `gscb2/updates` | Hub GitHub account |
+| **The page's code** (`app.js`, `app.css`, `config.js`; `index.html` here only forwards to the home page) | GitHub Pages, repository `gscb2/updates` | Hub GitHub account |
 | **The feed page** (one `index.html` that loads `app.js`, `app.css` and `config.js` from /updates/) | GitHub Pages, repository `gscb2/gscb2.github.io` | Hub GitHub account |
 
 How it works:
 
-1. A member opens the feed or the updates page and presses Sign in with Google. Both pages are on the same address (gscb2.github.io), so one sign-in key covers both, and signing in on one carries over to the other in the same browser tab.
+1. A member opens the home page (gscb2.github.io) and presses Sign in with Google.
 2. The page sends their sign-in to the script. The script checks it with Google and then looks for the email on the **GSB2 Hub Members** sheet, with Status Active. Anyone not on it sees a "not on the member list" message and nothing else.
-3. Members add, edit and remove their own updates. Leads can edit or remove anyone's. Edit and Remove sit in the ⋯ menu at the top right of a post (shown only to its author and leads), away from Like and Copy link, and Remove asks to confirm first. Everyone signed in sees all updates on the feed (newest posts first, photos shown) or By month on the updates page, can like an update once, and can comment. A comment can be deleted by the person who wrote it or by a lead. Each update has a Copy link button; the link opens that update on the feed, and only for members who sign in. Add and Edit open the form in place on either page. A bar at the top of both pages links Feed, Updates and Calendar (the calendar page has the same bar). After the first sign-in in a browser tab, the page shows its last saved copy straight away (kept in that tab's session storage as `hubCache`) and quietly checks for changes in the background; the server still checks the member list on every save, like and comment. Both pages run the same code (`app.js`); the feed page sets `HUB_MODE = "feed"`, so a change to the code in gscb2/updates changes both pages. Photos are made smaller in the browser before they upload. Each update takes up to 5 files of up to 10 MB each.
+3. Members add, edit and remove their own updates. Leads can edit or remove anyone's. Edit and Remove sit in the ⋯ menu at the top right of a post (shown only to its author and leads), away from Like and Copy link, and Remove asks to confirm first. Everyone signed in sees all updates on the feed (newest posts first, photos shown) or By month, can like an update once, and can comment. A comment can be deleted by the person who wrote it or by a lead. Each update has a Copy link button; the link opens that update on the feed, and only for members who sign in. Everything happens on the home page (gscb2.github.io): Add and Edit open the form in place, and the Feed and By month buttons switch views there. The old /updates/ address only forwards to the home page, and its #add and #edit= links still open the form. The code and styles stay in the gscb2/updates repo, which the home page loads. A bar at the top links Home and Calendar (the calendar page has the same bar). After the first sign-in in a browser tab, the page shows its last saved copy straight away (kept in that tab's session storage as `hubCache`) and quietly checks for changes in the background; the server still checks the member list on every save, like and comment. The home page sets `HUB_MODE = "feed"` and loads the code from gscb2/updates, so a change there changes the live page. Photos are made smaller in the browser before they upload. Each update takes up to 5 files of up to 10 MB each.
 4. The page holds no updates itself. The repository is public, but it only has the page's code. Updates, photos and files stay in the hub's private Sheet and Drive folder.
 
 ## The Sheet
@@ -58,7 +58,7 @@ All of this is done signed in as the hub Google account.
    3. Back in the Editor, choose **setup** and press **Run**. Allow what Google asks. The log shows the Sheet's link.
    4. Optional check: choose **selfTest** and press **Run**. The log should end with "All good".
    5. **Deploy** > **New deployment** > gear > **Web app**. Execute as **Me**, Who has access **Anyone**. Press **Deploy** and copy the **Web app URL** (ends in `/exec`).
-3. **Page:** in the `gscb2/updates` repository, edit `config.js`: put the Client ID in `clientId` and the Web app URL in `apiUrl`, and commit. In Settings > Pages, Source is **Deploy from a branch**, branch `main`, folder `/ (root)`. The page is at https://gscb2.github.io/updates/ a minute later.
+3. **Page:** in the `gscb2/updates` repository, edit `config.js`: put the Client ID in `clientId` and the Web app URL in `apiUrl`, and commit. In Settings > Pages, Source is **Deploy from a branch**, branch `main`, folder `/ (root)`. The code is then served from https://gscb2.github.io/updates/ a minute later, and the home page (repository `gscb2/gscb2.github.io`) loads it.
 4. **Members:** setup makes the GSB2 Hub Members sheet and fills it once from "Member Info GSB2 Shapers" (name, email and hub role only). Check it, and set Access to Lead for the people who should manage everyone's updates.
 
 ## Everyday jobs
