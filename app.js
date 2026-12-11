@@ -78,22 +78,12 @@ function readCache() {
   try { const c = JSON.parse(sessionStorage.getItem(CACHE) || "null"); return c && c.t === token.slice(-24) && c.me ? c : null; } catch (e) { return null; }
 }
 
+// Sign-in happens on the shared /signin/ page (see guard.js, loaded first by the page). When the hub
+// says the sign-in ran out or the account isn't a member, go back there; it returns you to this address.
 function signedOut(r) {
-  token = ""; sessionStorage.removeItem("hubToken"); sessionStorage.removeItem(CACHE); ME = null;
-  $("app").hidden = true; $("gate").hidden = false; closeLayer();
-  if (r && r.error === "not_member") {
-    $("gatemsg").textContent = `${r.email || "That account"} isn't on the hub member list yet.`;
-    $("gatesmall").textContent = "Ask a hub lead to add this email, then sign in again. Or sign in with another Google account.";
-  } else if (r && r.error === "signin") {
-    $("gatemsg").textContent = ERR.signin;
-    $("gatesmall").textContent = "";
-    try { google.accounts.id.prompt(); } catch (e) {}
-  }
-}
-
-async function onCredential(resp) {
-  token = resp.credential; sessionStorage.setItem("hubToken", token);
-  await start();
+  token = ""; sessionStorage.removeItem(CACHE); ME = null; closeLayer();
+  if (r && r.error === "not_member" && r.email) sessionStorage.setItem("hubWhy", r.email);
+  if (window.hubSignIn) window.hubSignIn(r && r.error);
 }
 
 // The name in Google's sign-in, read on this page only to greet you while the hub checks the list.
@@ -107,7 +97,6 @@ function tokenName() {
 async function start() {
   // Show the page straight away; the hub's check and the updates arrive in one call.
   const guess = tokenName();
-  $("gate").hidden = true; $("app").hidden = false;
   const cached = readCache();
   if (cached) {
     ME = cached.me; ALL = cached.updates || [];
@@ -124,10 +113,7 @@ async function start() {
   }
   if (!r.ok) {
     if (cached && (r.error === "network" || r.error === "server")) return;   // keep showing the saved copy
-    if (r.error !== "signin" && r.error !== "not_member") {
-      $("app").hidden = true; $("gate").hidden = false;
-      $("gatesmall").textContent = ERR[r.error] || ERR.server;
-    }
+    if (r.error !== "signin" && r.error !== "not_member") $("list").innerHTML = `<p class="empty">${esc(ERR[r.error] || ERR.server)}</p>`;
     return;
   }
   const updates = r.updates || [];
@@ -178,14 +164,7 @@ function quietRender() {
   window.scrollTo(0, y);
 }
 
-function initGoogle() {
-  if (!CFG.clientId || !CFG.apiUrl) { $("gatemsg").textContent = ERR.not_set_up; return; }
-  if (!window.google || !google.accounts) { setTimeout(initGoogle, 200); return; }
-  google.accounts.id.initialize({ client_id: CFG.clientId, callback: onCredential, auto_select: true, cancel_on_tap_outside: true, use_fedcm_for_prompt: true });
-  google.accounts.id.renderButton($("gbtn"), { theme: "outline", size: "large", text: "signin_with", shape: "rectangular" });
-  if (token) start(); else google.accounts.id.prompt();
-}
-$("signout").onclick = () => { try { google.accounts.id.disableAutoSelect(); } catch (e) {} signedOut(); $("gatemsg").textContent = "You're signed out."; $("gatesmall").textContent = ""; };
+$("signout").onclick = () => { if (window.hubSignOut) window.hubSignOut(); };
 
 // ---------- list
 const matches = u => {
@@ -630,5 +609,6 @@ function openAnn(u) {
 }
 $("addbtn").onclick = () => { if (ME) openForm(null); };
 
-initGoogle();
+if (!CFG.apiUrl) $("list").innerHTML = `<p class="empty">${esc(ERR.not_set_up)}</p>`;
+else if (token) start();   // without a token guard.js is already on its way to the sign-in page
 }

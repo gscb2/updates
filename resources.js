@@ -44,21 +44,15 @@ async function api(action, data = {}) {
   return out;
 }
 
+// Sign-in happens on the shared /signin/ page (see guard.js, loaded first by the page).
 function signedOut(r) {
-  token = ""; ME = null;
-  ["hubToken", CACHE, "hubCache"].forEach(k => sessionStorage.removeItem(k));
-  $("app").hidden = true; $("gate").hidden = false; closeLayer();
-  if (r && r.error === "not_member") {
-    $("gatemsg").textContent = `${r.email || "That account"} isn't on the hub member list yet.`;
-    $("gatesmall").textContent = "Ask a hub lead to add this email, then sign in again. Or sign in with another Google account.";
-  } else if (r && r.error === "signin") {
-    $("gatemsg").textContent = ERR.signin; $("gatesmall").textContent = "";
-    try { google.accounts.id.prompt(); } catch (e) {}
-  }
+  token = ""; ME = null; closeLayer();
+  [CACHE, "hubCache"].forEach(k => sessionStorage.removeItem(k));
+  if (r && r.error === "not_member" && r.email) sessionStorage.setItem("hubWhy", r.email);
+  if (window.hubSignIn) window.hubSignIn(r && r.error);
 }
 
 async function start() {
-  $("gate").hidden = true; $("app").hidden = false;
   const cached = readCache();
   if (cached) { ME = cached.me; ITEMS = cached.items || []; render(); }
   else $("list").innerHTML = '<p class="empty">Checking the member list and loading links...</p>';
@@ -160,15 +154,8 @@ document.addEventListener("click", async e => {
 document.addEventListener("keydown", e => { if (e.key === "Escape") { closeLayer(); closeMenus(); } });
 $("q").addEventListener("input", () => { if (ME) render(); });
 $("addbtn").onclick = () => { if (ME && ME.canEdit) openForm(null); };
-$("signout").onclick = () => { try { google.accounts.id.disableAutoSelect(); } catch (e) {} signedOut(); $("gatemsg").textContent = "You're signed out."; $("gatesmall").textContent = ""; };
+$("signout").onclick = () => { if (window.hubSignOut) window.hubSignOut(); };
 
-function initGoogle() {
-  if (!CFG.clientId || !CFG.apiUrl) { $("gatemsg").textContent = ERR.not_set_up; return; }
-  if (!window.google || !google.accounts) { setTimeout(initGoogle, 200); return; }
-  google.accounts.id.initialize({ client_id: CFG.clientId, callback: async resp => { token = resp.credential; sessionStorage.setItem("hubToken", token); await start(); },
-    auto_select: true, cancel_on_tap_outside: true, use_fedcm_for_prompt: true });
-  google.accounts.id.renderButton($("gbtn"), { theme: "outline", size: "large", text: "signin_with", shape: "rectangular" });
-  if (token) start(); else google.accounts.id.prompt();
-}
-initGoogle();
+if (!CFG.apiUrl) $("list").innerHTML = `<p class="empty">${esc(ERR.not_set_up)}</p>`;
+else if (token) start();   // without a token guard.js is already on its way to the sign-in page
 }
