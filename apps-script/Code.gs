@@ -144,7 +144,7 @@ function setupMembers() {
     sh.getRange('D2:D').setDataValidation(SpreadsheetApp.newDataValidation()
       .requireValueInList(['Member', 'Lead'], true).setAllowInvalid(false).build());
     sh.getRange('E2:E').setDataValidation(SpreadsheetApp.newDataValidation()
-      .requireValueInList(['Active', 'Alumni', 'Paused'], true).setAllowInvalid(false).build());
+      .requireValueInList(['Active', 'Inactive'], true).setAllowInvalid(false).build());
     sh.setColumnWidth(1, 260); sh.setColumnWidth(2, 200); sh.setColumnWidth(6, 260);
 
     const about = ms.insertSheet('Read me');
@@ -154,7 +154,7 @@ function setupMembers() {
       ['Name: how their name should show in hub tools.'],
       ['Hub role: their hub position, if any (for example Curator, Impact Officer). Information only.'],
       ['Access: Member or Lead. In hub tools a Lead can manage everyone\'s entries (for example edit or remove any update on the hub updates page).'],
-      ['Status: Active, Alumni or Paused. Only Active people can sign in to hub tools. Change to Alumni when someone leaves instead of deleting the row.'],
+      ['Status: Active or Inactive. Only Active people can sign in to hub tools; a blank Status counts as Inactive. Change to Inactive when someone leaves or takes a break, instead of deleting the row.'],
       ['Notes: anything else. Do not add phone numbers, birthdays or other personal details here.'],
       ['Keep this sheet private to the hub account. Tools read it from inside the hub account, so it never needs sharing.'],
     ]).setWrap(true);
@@ -262,7 +262,7 @@ function members_(fresh) {
     data.slice(1).forEach(r => {
       const email = normEmail_(r[ce]);
       const status = cs >= 0 ? String(r[cs] || '').trim() : '';
-      if (!email.includes('@') || (status && !/^active$/i.test(status))) return;
+      if (!email.includes('@') || !/^active$/i.test(status)) return; // only Active gets in; blank counts as Inactive
       out[email] = { name: cn >= 0 ? String(r[cn] || '').trim() : '', role: ca >= 0 && /lead/i.test(r[ca]) ? 'Lead' : 'Member' };
     });
   }
